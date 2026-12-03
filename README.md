@@ -1,43 +1,55 @@
 # T1D CGM Trainer (VR)
 
-Mixed-reality trainer for type 1 diabetes: applying a CGM sensor to your own arm, and carb counting at true scale.
+Mixed-reality trainer for type 1 diabetes: putting a CGM sensor on your own arm as a pre-meal habit, then carb counting
+at true scale while that CGM shows what each meal does to your glucose.
 
 ## What has been made
 
-Build the scenes with menu **T1D CGM > Build Demo Scenes** (regenerates both scenes and the build list). The
-generated scenes, meshes, materials, textures and font are not in git (see `.gitignore`), so run it after every pull.
+Build the scene with menu **T1D CGM > Build Demo Scenes** (regenerates the scene and the build list). The generated
+scene, meshes, materials, textures and font asset are not in git (see `.gitignore`), so run it after every pull.
 
-- **Scene 1, CGM application** (`Assets/T1DCGM/Scenes/CGMApplication.unity`, mixed reality / passthrough)
-  - Intro: what a CGM is (a glucose reading every 5 minutes).
-  - Arm calibration: touch the controller to your left shoulder, elbow and the back of your upper arm.
-  - A figure of you (seen from behind) next to the board shows each calibration touch point with a pulsing yellow dot.
+One scene, a cafeteria (`Assets/T1DCGM/Scenes/Lunch.unity`):
+
+- **Before you eat: put on your CGM.** You start at a small CGM table by the cafeteria wall.
+  - Intro: what a CGM is (a glucose reading every 5 minutes) and why you put it on before lunch.
+  - For the arm steps the cafeteria fades to **passthrough**, so you see your real room and arm; it fades back to the
+    cafeteria for the result. Without passthrough you stay in the cafeteria and your arm is shown as a blue sleeve.
+  - Arm calibration: touch the controller to your left shoulder, elbow and the back of your upper arm. A figure of you
+    (seen from behind) shows each touch point with a pulsing yellow dot.
   - Clean the site with an alcohol wipe, pick up a one-piece applicator (it keeps the angle you grab it at; hold left
-    GRIP near it and twist your left hand to turn it), press it
-    flat onto the back of your real arm (TRIGGER clicks it in, no waiting), pull away. Scored on site, flatness and
-    site rotation (old sites are saved).
-  - Guidance tiers: Guided (virtual sleeve, green zone, mirror view of the back of the arm, haptics),
-    Haptics only, No help.
-  - Teleport to the LUNCH pad to go to scene 2.
-- **Scene 2, Lunch** (`Assets/T1DCGM/Scenes/Lunch.unity`, virtual cafeteria buffet)
+    GRIP near it and twist your left hand to turn it), press it flat onto the back of your real arm (TRIGGER clicks it
+    in, no waiting), pull away. Scored on site, flatness and site rotation.
+  - Guidance tiers: Guided (virtual sleeve, green zone, mirror view of the back of the arm, haptics), Haptics only,
+    No help. Teleporting is locked until the CGM is on (moving would move the calibrated arm).
+  - A on the result starts lunch. The warm-up hour is skipped: the CGM reads straight away.
+- **Lunch at the buffet**, with your CGM: its reading is on your **left wrist** (top of the left controller) and every
+  meal's CGM trace starts from it.
   - A tablet floating in front of you gives short illustrated pages (poke NEXT / BACK, or press A / B). When the
     rounds start it glides to each station and hovers above the food.
   - Part 1, guess: a bowl of rice and a bowl of penne, built grain by grain and piece by piece at real size; pick
-    them up to look. Dial in a carb estimate on the tablet (-10 / -5 / +5 / +10, LOCK IN). The answer gives the
-    carbs per cup and the number of cups, and shows the same amount in measuring cups labelled with their carbs.
+    them up to look. The serving size is picked at random each run (rice 1, 1 1/2 or 2 cups; penne 1 1/2, 2 or
+    2 1/2 cups), so answers can't be remembered. Dial in a carb estimate on the tablet (-10 / -5 / +5 / +10,
+    LOCK IN). The answer gives the carbs per cup and the number of cups, and shows the same amount in measuring cups.
   - Part 2, build: put bread (sandwich, thick-cut, bagel), then fruit (banana, apple, orange, watermelon), on a
-    plate until it holds a random carb target (25 to 100 g, in 5 g steps), then DONE. Each food has a name card;
-    taking a piece leaves a fresh one, so the supply never runs out. The blue RESTART button at
-    every station starts that activity again.
+    plate until it holds a random carb target (25 to 100 g, in 5 g steps), then DONE. Taking a piece leaves a fresh
+    one. The blue RESTART button at every station starts that activity again.
   - Every answer shows bars for what you counted and what you ate, whether glucose goes high or low, and the CGM
-    trace over 4 hours (REPLAY). The end screen charts every meal with a star score. No insulin doses are shown.
-    PLAY AGAIN starts over.
+    trace over 4 hours (REPLAY); the wrist reader follows the trace. The end screen charts every meal with a star
+    score. No insulin doses are shown. PLAY AGAIN starts lunch over with new servings and targets (the CGM stays on).
+- **User-study logging.** Set the participant ID on the **Study Settings** object before pressing Play. Every event
+  (CGM attempts with the placement, each guess and plate, timings, the random servings and targets) is written to
+  `Application.persistentDataPath/StudyLogs/<participant>_VR_<time>.csv`; the path is printed in the Console.
+  Saved CGM sites are cleared at the start of each session (toggle on Study Settings).
+- **2D study version** (`UserStudy2D/index.html`): the same experience with mouse and keyboard, for the VR vs 2D
+  comparison. Same rules, numbers and log columns; see `UserStudy2D/README.md`.
 - **Passthrough prototype** (`Assets/T1DCGM/Scenes/PassthroughPrototype.unity`): passthrough status and a touch test.
 - Food models for the side table: low-poly food pack in `Assets/Food Pack-Demo`.
 - Font: Atkinson Hyperlegible (Braille Institute, SIL Open Font License) in `Assets/T1DCGM/FontSources`; Inter is
   the fallback for symbols.
 
-Controls: GRIP pick up, TRIGGER press applicator, A continue / record touch, B recalibrate (scene 1) or back (scene 2),
-X (left) bring the board in front of you, thumbstick forward to teleport, poke 3D buttons with the controller.
+Controls: GRIP pick up, TRIGGER click the applicator in, A continue / record touch, B recalibrate (CGM) or back
+(lunch), left Y switch passthrough on or off during the arm steps, thumbstick forward to teleport, poke 3D buttons
+with the controller.
 
 ## Requirements
 

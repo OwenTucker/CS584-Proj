@@ -18,14 +18,23 @@ namespace T1DCGM.EditorTools
         const float k_BackWall = 1.45f;
         static readonly float[] k_StationX = { -1.35f, -0.45f, 0.45f, 1.35f };
 
-        /// <summary>Scene 2: a cafeteria buffet. Guess the carbs in two served dishes, then build two plates to random targets.</summary>
+        // Start point: the CGM table on the left of the cafeteria, facing the left wall; the buffet is behind and to the right.
+        static readonly Vector3 k_StartPosition = new Vector3(-1.6f, 0f, -1.0f);
+        const float k_StartYaw = -90f;
+
+        /// <summary>
+        /// The whole demo in one scene, a cafeteria. First the pre-meal habit: put on a CGM at a table by the entrance (the
+        /// arm steps fade to passthrough). Then lunch at the buffet: guess the carbs in two served dishes and build two
+        /// plates to random targets, with the CGM's readings on the learner's wrist and in every result.
+        /// </summary>
         static void BuildLunchScene()
         {
             var scene = NewScene();
             SetupLunchLighting();
-            var rig = AddXRRig(new Vector3(0f, 0f, -1.1f), 0f);
-            var head = rig.GetComponentInChildren<Camera>(true).transform;
-            var env = new GameObject("Environment").transform;
+            var rig = AddXRRig(k_StartPosition, k_StartYaw);
+            var cam = rig.GetComponentInChildren<Camera>(true);
+            var head = cam.transform;
+            var env = new GameObject("Environment (cafeteria)").transform;
             BuildCafeteria(env);
 
             var guess = new List<GuessStation>
@@ -57,6 +66,22 @@ namespace T1DCGM.EditorTools
             manager.buildStations = build;
             manager.labelFont = s_Font;
             manager.audioSource = AddAudio(managerGo);
+            manager.waitForCgm = true;
+
+            // The learner's CGM: a reader on the left wrist that mirrors the latest reading of every result graph.
+            var reader = BuildWristReader(rig);
+            manager.watchText = reader;
+            if (tablet.graph != null) tablet.graph.mirrorText = reader;
+
+            // Pre-meal CGM station at the start point; lunch begins when it is done.
+            var trainer = BuildCgmStation(rig, cam, env, k_StartPosition, k_StartYaw);
+            trainer.lunch = manager;
+            var locked = new List<Behaviour>();
+            locked.AddRange(env.GetComponentsInChildren<TeleportationArea>(true));
+            locked.AddRange(env.GetComponentsInChildren<TeleportationAnchor>(true));
+            trainer.lockedUntilLunch = locked.ToArray();
+
+            new GameObject("Study Settings (set participant ID)").AddComponent<StudySettings>();
 
             EditorSceneManager.SaveScene(scene, k_LunchScenePath);
         }
@@ -330,14 +355,32 @@ namespace T1DCGM.EditorTools
             dish.localPosition = new Vector3(0f, 0f, 0.42f);
             Part("Bowl", dish, SaveMesh("Rice_Bowl", FoodModels.RiceBowl().ToMesh("Rice_Bowl")), s_Mats["Ceramic"]);
             Part("Band", dish, SaveMesh("Rice_Bowl_Band", FoodModels.RiceBowlBand().ToMesh("Rice_Bowl_Band")), s_Mats["BowlBand"]);
-            var pile = FoodModels.BuildPile("Rice_Bowl_Serving", new FoodModels.PileSpec
+            var servings = new List<(GameObject food, float volumeMl)>();
+            foreach (float cups in k_RiceServings)
             {
-                food = FoodModels.PileFood.Rice, halfSize = 0.07f, cell = 0.0015f, floor = FoodModels.RiceBowlFloor,
-                targetMl = 1.5f * FoodData.CupMl, spread = 0.03f, containerRadius = FoodModels.RiceBowlInner, repose = 42f, seed = 17,
-            });
-            AddPile(dish, pile, s_Mats["RiceGrain"], s_Mats["RiceCore"]);
-            return FinishGuessStation(root, dish, "rice", "Steamed rice", FoodModels.PileFood.Rice, pile.volumeMl, FoodData.RiceCarbsPerCup,
+                var holder = ServingHolder(dish, cups);
+                var pile = FoodModels.BuildPile($"Rice_Bowl_Serving_{cups * 100f:0}", new FoodModels.PileSpec
+                {
+                    food = FoodModels.PileFood.Rice, halfSize = 0.07f, cell = 0.0015f, floor = FoodModels.RiceBowlFloor,
+                    targetMl = cups * FoodData.CupMl, spread = 0.03f, containerRadius = FoodModels.RiceBowlInner, repose = 42f,
+                    seed = 17 + (int)(cups * 4f),
+                });
+                AddPile(holder, pile, s_Mats["RiceGrain"], s_Mats["RiceCore"]);
+                servings.Add((holder.gameObject, pile.volumeMl));
+            }
+            return FinishGuessStation(root, dish, "rice", "Steamed rice", FoodModels.PileFood.Rice, servings, FoodData.RiceCarbsPerCup,
                 new Vector3(0f, 0.04f, 0f), new Vector3(0.138f, 0.08f, 0.138f), 0.45f);
+        }
+
+        // Serving sizes (cups) prepared for each served dish; one is picked at random each run.
+        static readonly float[] k_RiceServings = { 1f, 1.5f, 2f };
+        static readonly float[] k_PastaServings = { 1.5f, 2f, 2.5f };
+
+        static Transform ServingHolder(Transform dish, float cups)
+        {
+            var holder = new GameObject($"Serving ({FoodData.Cups(cups)})").transform;
+            holder.SetParent(dish, false);
+            return holder;
         }
 
         static GuessStation GuessStationPasta(Transform env, float x)
@@ -347,24 +390,30 @@ namespace T1DCGM.EditorTools
             dish.SetParent(root, false);
             dish.localPosition = new Vector3(0f, 0f, 0.45f);
             Part("Bowl", dish, SaveMesh("Pasta_Bowl", FoodModels.PastaBowl().ToMesh("Pasta_Bowl")), s_Mats["Ceramic"]);
-            var pile = FoodModels.BuildPile("Pasta_Bowl_Serving", new FoodModels.PileSpec
+            var servings = new List<(GameObject food, float volumeMl)>();
+            foreach (float cups in k_PastaServings)
             {
-                food = FoodModels.PileFood.Penne, halfSize = 0.11f, cell = 0.002f, floor = FoodModels.PastaBowlFloor,
-                targetMl = 2.5f * FoodData.CupMl, spread = 0.05f, containerRadius = FoodModels.PastaBowlInner, repose = 28f, seed = 5,
-            });
-            AddPile(dish, pile, s_Mats["Penne"], null);
-            return FinishGuessStation(root, dish, "penne", "Penne", FoodModels.PileFood.Penne, pile.volumeMl, FoodData.PastaCarbsPerCup,
+                var holder = ServingHolder(dish, cups);
+                var pile = FoodModels.BuildPile($"Pasta_Bowl_Serving_{cups * 100f:0}", new FoodModels.PileSpec
+                {
+                    food = FoodModels.PileFood.Penne, halfSize = 0.11f, cell = 0.002f, floor = FoodModels.PastaBowlFloor,
+                    targetMl = cups * FoodData.CupMl, spread = 0.05f, containerRadius = FoodModels.PastaBowlInner, repose = 28f,
+                    seed = 5 + (int)(cups * 4f),
+                });
+                AddPile(holder, pile, s_Mats["Penne"], null);
+                servings.Add((holder.gameObject, pile.volumeMl));
+            }
+            return FinishGuessStation(root, dish, "penne", "Penne", FoodModels.PileFood.Penne, servings, FoodData.PastaCarbsPerCup,
                 new Vector3(0f, 0.035f, 0f), new Vector3(0.262f, 0.07f, 0.262f), 0.7f);
         }
 
         /// <summary>
-        /// Shared part of a guess station: the served amount to the nearest quarter cup (so "per cup x cups" adds up
-        /// exactly), a grabbable bowl, the measuring-cup answer, a tablet dock and a RESTART button.
+        /// Shared part of a guess station: each prepared serving to the nearest quarter cup (so "per cup x cups" adds up
+        /// exactly) with its measuring-cup answer, a grabbable bowl, a tablet dock and a RESTART button.
         /// </summary>
         static GuessStation FinishGuessStation(Transform root, Transform dish, string food, string cardName, FoodModels.PileFood pileFood,
-            float volumeMl, float carbsPerCup, Vector3 colliderCentre, Vector3 colliderSize, float mass)
+            List<(GameObject food, float volumeMl)> servings, float carbsPerCup, Vector3 colliderCentre, Vector3 colliderSize, float mass)
         {
-            float cups = Mathf.Round(volumeMl / FoodData.CupMl * 4f) / 4f;
             var col = dish.gameObject.AddComponent<BoxCollider>();
             col.center = colliderCentre;
             col.size = colliderSize;
@@ -375,14 +424,21 @@ namespace T1DCGM.EditorTools
             {
                 foodName = food,
                 carbsPerCup = carbsPerCup,
-                actualCarbs = Mathf.Floor(cups * carbsPerCup + 0.5f),
-                amountText = FoodData.Cups(cups),
                 root = root,
                 focus = dish,
                 dock = TabletDock(root),
             };
             ChafingDish(root, cardName);
-            g.reveal = CupsReveal(root, pileFood, cups, carbsPerCup, g.amountText, g.actualCarbs);
+            foreach (var (servingFood, volumeMl) in servings)
+            {
+                float cups = Mathf.Round(volumeMl / FoodData.CupMl * 4f) / 4f;
+                float carbs = Mathf.Floor(cups * carbsPerCup + 0.5f);
+                string amount = FoodData.Cups(cups);
+                var reveal = CupsReveal(root, pileFood, cups, carbsPerCup, amount, carbs);
+                reveal.name = $"Answer: measuring cups ({amount})";
+                g.servings.Add(new GuessStation.Serving { cups = cups, amountText = amount, actualCarbs = carbs, food = servingFood, reveal = reveal });
+            }
+            g.Choose(g.servings.Count - 1); // edit-time look; a random one is picked at Play
             g.restartButton = PokeButton("Restart Button", root, new Vector3(0.24f, 0f, 0.27f), "RESTART", s_Mats["Blue"], out _);
             return g;
         }

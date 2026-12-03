@@ -24,6 +24,35 @@ namespace T1DCGM
         [Tooltip("Shown with the answer: measuring cups holding the same serving.")]
         public GameObject reveal;
         public PressButton3D restartButton;
+        [Tooltip("Serving sizes built into the scene; one is picked at random each run so answers can't be remembered.")]
+        public List<Serving> servings = new List<Serving>();
+
+        /// <summary>One prepared serving size: the food in the bowl and its measuring-cup answer.</summary>
+        [System.Serializable]
+        public class Serving
+        {
+            public float cups;
+            public string amountText;
+            public float actualCarbs;
+            public GameObject food;
+            public GameObject reveal;
+        }
+
+        /// <summary>Shows serving <paramref name="index"/> in the bowl and makes it the answer.</summary>
+        public void Choose(int index)
+        {
+            if (servings == null || servings.Count == 0) return;
+            index = Mathf.Clamp(index, 0, servings.Count - 1);
+            for (int i = 0; i < servings.Count; i++)
+            {
+                if (servings[i].food != null) servings[i].food.SetActive(i == index);
+                if (servings[i].reveal != null) servings[i].reveal.SetActive(false);
+            }
+            var s = servings[index];
+            amountText = s.amountText;
+            actualCarbs = s.actualCarbs;
+            reveal = s.reveal;
+        }
     }
 
     /// <summary>The learner puts pieces on a plate until they think it holds a random carb target.</summary>
@@ -55,6 +84,16 @@ namespace T1DCGM
         public float guessStart = 0f;
         [Tooltip("Build targets are drawn at random from this range, in steps of 5 g.")]
         public int minTarget = 25, maxTarget = 100;
+        [Tooltip("Pick a random serving size for each served dish (see GuessStation.servings).")]
+        public bool randomServings = true;
+
+        [Header("CGM")]
+        [Tooltip("Wait for the CGM station to call BeginLunch instead of starting on load.")]
+        public bool waitForCgm = true;
+        [Tooltip("Live CGM reading on the learner's wrist.")]
+        public TMP_Text watchText;
+        [Tooltip("Glucose before lunch is drawn from this range (mg/dL); every meal's CGM trace starts there.")]
+        public Vector2 startGlucose = new Vector2(95f, 130f);
 
         enum Phase { Intro = 0, Guess = 1, GuessResult = 2, Build = 3, BuildResult = 4, Summary = 5 }
 
@@ -67,6 +106,9 @@ namespace T1DCGM
         Result[] m_Results;
         readonly List<GameObject> m_Labels = new List<GameObject>();
         InputAction m_Next, m_Back;
+        bool m_Begun;
+        int m_BeginFrame = -1;
+        float m_Baseline = 110f, m_RoundStart;
 
         static readonly Color k_Yellow = new Color(1f, 0.84f, 0.25f);
 
@@ -133,17 +175,42 @@ namespace T1DCGM
 
         void Start()
         {
-            foreach (var g in guessStations)
-                if (g.reveal != null) g.reveal.SetActive(false);
-            m_Results = new Result[Rounds];
-            m_Targets = new float[buildStations.Count];
-            for (int i = 0; i < buildStations.Count; i++)
-                m_Targets[i] = 5f * Random.Range(minTarget / 5, maxTarget / 5 + 1);
+            NewPlan();
+            if (waitForCgm)
+            {
+                if (tablet != null) tablet.gameObject.SetActive(false);
+                if (arrow != null) arrow.SetTarget(null);
+                if (watchText != null) watchText.text = "<size=55%>CGM</size>\n<size=60%>not on yet</size>";
+            }
+            else
+            {
+                BeginLunch();
+            }
+        }
+
+        /// <summary>Called when the CGM is on: the first glucose reading appears and the lunch lesson starts.</summary>
+        public void BeginLunch()
+        {
+            if (m_Begun) return;
+            m_Begun = true;
+            m_BeginFrame = Time.frameCount; // the A press that started lunch must not also turn the first page
+            m_Baseline = Mathf.Round(Random.Range(startGlucose.x, startGlucose.y));
+            SetWatch(m_Baseline);
+            if (tablet != null) tablet.gameObject.SetActive(true);
+            StudyLog.Event("lunch_start", $"start_glucose={m_Baseline:0}");
             ShowPage(0);
         }
 
-        void OnNextInput(InputAction.CallbackContext _) => Next();
-        void OnBackInput(InputAction.CallbackContext _) => Back();
+        void SetWatch(float mg)
+        {
+            if (watchText == null) return;
+            watchText.text = $"<size=55%>CGM</size>\n<color=#{ColorUtility.ToHtmlStringRGB(CgmGraph.ColorFor(mg))}>{mg:0}</color><size=50%> mg/dL</size>";
+        }
+
+        bool Ready => m_Begun && Time.frameCount != m_BeginFrame;
+
+        void OnNextInput(InputAction.CallbackContext _) { if (Ready) Next(); }
+        void OnBackInput(InputAction.CallbackContext _) { if (Ready) Back(); }
 
         // ------------------------------------------------------------------ flow
 
@@ -188,8 +255,35 @@ namespace T1DCGM
         /// <summary>Starts the whole lunch again, with new build targets.</summary>
         public void PlayAgain()
         {
-            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
-            UnityEngine.SceneManagement.SceneManager.LoadScene(scene.buildIndex >= 0 ? scene.buildIndex : 0);
+            // In place, so the CGM stays on: food back to its spots, new servings and targets, lesson from the top.
+            ClearLabels();
+            foreach (var g in guessStations)
+                if (g.root != null) foreach (var home in g.root.GetComponentsInChildren<ReturnHome>()) home.GoHome();
+            foreach (var b in buildStations)
+                if (b.root != null) foreach (var home in b.root.GetComponentsInChildren<ReturnHome>()) home.GoHome();
+            NewPlan();
+            StudyLog.Event("play_again");
+            ShowPage(0);
+        }
+
+        /// <summary>Random serving sizes for the served dishes and random plate targets, logged for the study.</summary>
+        void NewPlan()
+        {
+            foreach (var g in guessStations)
+            {
+                if (g.servings != null && g.servings.Count > 0)
+                    g.Choose(randomServings ? Random.Range(0, g.servings.Count) : g.servings.Count - 1);
+                if (g.reveal != null) g.reveal.SetActive(false);
+            }
+            m_Results = new Result[Rounds];
+            m_Targets = new float[buildStations.Count];
+            for (int i = 0; i < buildStations.Count; i++)
+                m_Targets[i] = 5f * Random.Range(minTarget / 5, maxTarget / 5 + 1);
+
+            var plan = new StringBuilder();
+            foreach (var g in guessStations) plan.Append($"{g.foodName}={g.amountText} ({g.actualCarbs:0} g);");
+            for (int i = 0; i < buildStations.Count; i++) plan.Append($"{buildStations[i].foodName}_target={m_Targets[i]:0};");
+            StudyLog.Event("lunch_plan", plan.ToString());
         }
 
         void ShowPage(int page)
@@ -198,7 +292,7 @@ namespace T1DCGM
             m_Page = page;
             var (title, body, visual) = k_Intro[page];
             if (page == 0 && CgmSession.applied)
-                body = "Your CGM is on.\n\n" + body;
+                body = $"Your CGM reads <b>{m_Baseline:0} mg/dL</b> now. Watch it change after each meal.\n\n" + body;
             bool last = page == k_Intro.Length - 1;
             tablet.Show(title, body, Dots(page, k_Intro.Length), last ? "START" : "NEXT", page > 0 ? "BACK" : null, visual);
             tablet.Dock(null);
@@ -209,6 +303,8 @@ namespace T1DCGM
         {
             ClearLabels();
             m_Round = round;
+            m_RoundStart = Time.time;
+            SetWatch(m_Baseline); // each meal starts from the pre-lunch reading
             if (round < guessStations.Count)
             {
                 m_Phase = Phase.Guess;
@@ -260,7 +356,8 @@ namespace T1DCGM
             float miss = m_Guess - g.actualCarbs;
             string cups = g.amountText.Replace(" cups", "").Replace(" cup", "");
             string body = $"<b>{g.carbsPerCup:0} g per cup</b> × {cups} = <b>{g.actualCarbs:0} g</b>\n{Effect(m_Guess, g.actualCarbs)}";
-            ShowResult(Header(miss), body, CgmGraph.Simulate(g.actualCarbs, m_Guess), miss,
+            StudyLog.Guess(g.foodName, g.amountText, g.actualCarbs, m_Guess, Time.time - m_RoundStart);
+            ShowResult(Header(miss), body, CgmGraph.Simulate(g.actualCarbs, m_Guess, 4f, m_Baseline), miss,
                 "Your guess", m_Guess, "Actual", g.actualCarbs);
             arrow.SetTarget(null);
         }
@@ -272,17 +369,20 @@ namespace T1DCGM
             var b = buildStations[index];
             float target = m_Targets[index];
             float carbs = 0f;
+            var names = new List<string>();
             foreach (var item in b.plate.ItemsOnPlate())
             {
                 carbs += item.carbs;
+                names.Add(item.displayName);
                 Label(item.transform, $"{item.carbs:0} g");
             }
+            StudyLog.Build(b.foodName, target, carbs, Time.time - m_RoundStart, string.Join("+", names));
             m_Results[m_Round] = new Result { done = true, food = b.foodName, counted = target, ate = carbs };
             m_Phase = Phase.BuildResult;
 
             float miss = target - carbs; // counted the target, ate what is on the plate
             string body = (carbs <= 0f ? "Your plate was empty. " : "") + Lesson(b, target) + "\n" + Effect(target, carbs);
-            ShowResult($"Your plate: {carbs:0} g", body, CgmGraph.Simulate(carbs, target), miss,
+            ShowResult($"Your plate: {carbs:0} g", body, CgmGraph.Simulate(carbs, target, 4f, m_Baseline), miss,
                 "Target", target, "Your plate", carbs);
         }
 
@@ -292,8 +392,9 @@ namespace T1DCGM
         /// </summary>
         void Restart(int round)
         {
-            if (m_Phase == Phase.Intro || round > m_Round) return; // not reached yet
+            if (!m_Begun || m_Phase == Phase.Intro || round > m_Round) return; // not reached yet
             var root = round < guessStations.Count ? guessStations[round].root : buildStations[round - guessStations.Count].root;
+            StudyLog.Event("restart", round < guessStations.Count ? guessStations[round].foodName : buildStations[round - guessStations.Count].foodName);
             if (root != null)
                 foreach (var home in root.GetComponentsInChildren<ReturnHome>())
                     home.GoHome();
@@ -338,6 +439,7 @@ namespace T1DCGM
                 scale = Mathf.Max(scale, r.counted, r.ate);
             }
             float avg = done > 0 ? totalMiss / done : 0f;
+            StudyLog.Summary(avg, done);
 
             var sb = new StringBuilder($"Average miss: <b>{avg:0} g</b>");
             if (low > 0) sb.Append($"   Low {low}x (↑)");

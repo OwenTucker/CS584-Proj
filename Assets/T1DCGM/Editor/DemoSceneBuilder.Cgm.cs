@@ -13,25 +13,18 @@ namespace T1DCGM.EditorTools
         const int k_UILayer = 5; // boards and the mirror screen: hidden from the mirror camera
 
         /// <summary>
-        /// Scene 1, mixed reality: the learner's real room and arm through passthrough. Everything the learner uses sits on a
-        /// "station" that moves in front of them when the scene starts (X recentres it), because the real room is unknown.
+        /// The pre-meal CGM station, at the learner's start point in the cafeteria (<paramref name="position"/>, facing
+        /// <paramref name="yaw"/>). The arm steps fade to passthrough, hiding <paramref name="room"/> so the learner sees
+        /// their real room and arm; the station itself stays visible in both.
         /// </summary>
-        static void BuildCgmScene()
+        static CGMApplicationTrainer BuildCgmStation(GameObject rig, Camera cam, Transform room, Vector3 position, float yaw)
         {
-            var scene = NewScene();
-            RenderSettings.skybox = null;
-            RenderSettings.ambientMode = AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.65f, 0.65f, 0.65f);
-
-            var rig = AddXRRig(Vector3.zero, 0f);
-            var cam = rig.GetComponentInChildren<Camera>(true);
             ConfigurePassthroughCamera(cam);
+            cam.GetComponent<ARCameraManager>().enabled = false; // the scene starts in the cafeteria
             new GameObject("AR Session").AddComponent<ARSession>();
 
-            // ---- station (moves in front of the user at start)
-            var stationGo = new GameObject("Station (moves in front of you)");
-            var station = stationGo.AddComponent<FollowStart>();
-            station.head = cam.transform;
+            var stationGo = new GameObject("CGM Station (before you eat)");
+            stationGo.transform.SetPositionAndRotation(position, Quaternion.Euler(0f, yaw, 0f));
             var st = stationGo.transform;
 
             var board = BuildBoard("Board", st, new Vector3(0f, 1.45f, 0.95f), Quaternion.Euler(0f, 0f, 0f), new Vector2(0.95f, 0.62f));
@@ -45,6 +38,9 @@ namespace T1DCGM.EditorTools
             Box("Tray", tray, s_Mats["Teal"], new Vector3(0f, -0.01f, 0f), new Vector3(0.36f, 0.02f, 0.26f), false);
             var wipe = BuildWipe(tray, new Vector3(-0.1f, 0f, 0.03f));
             var applicator = BuildApplicator(tray, new Vector3(0.08f, 0f, 0.03f), out var applicatorSensor);
+            // Small table under the tray. Part of the cafeteria, so in passthrough the tray floats over the real room.
+            var table = Box("CGM Table", room, s_Mats["Wood"], Vector3.zero, new Vector3(0.46f, 0.89f, 0.34f), true);
+            table.transform.SetPositionAndRotation(tray.TransformPoint(new Vector3(0f, -0.465f, 0f)), tray.rotation);
 
             var tierRoot = new GameObject("Try Again Buttons").transform;
             tierRoot.SetParent(tray, false);
@@ -77,8 +73,6 @@ namespace T1DCGM.EditorTools
             var calibrationGuide = BuildCalibrationGuide(st, new Vector3(0.72f, 1.3f, 0.85f));
             SetLayer(calibrationGuide.gameObject, k_UILayer);
 
-            var lunchPad = ScenePad(st, "Lunch Pad", new Vector3(0f, 0f, 1.4f), 0f, "LUNCH", k_LunchSceneName);
-
             // ---- world-space parts (the calibrated arm lives in tracking space)
             var ghostGo = new GameObject("Ghost Arm");
             var ghost = ghostGo.AddComponent<GhostArm>();
@@ -105,7 +99,6 @@ namespace T1DCGM.EditorTools
             var trainerGo = new GameObject("CGM Application Trainer");
             var trainer = trainerGo.AddComponent<CGMApplicationTrainer>();
             trainer.board = board;
-            trainer.station = station;
             trainer.xrCamera = cam;
             trainer.rightController = FindChild(rig, "Right Controller");
             trainer.leftController = FindChild(rig, "Left Controller");
@@ -115,7 +108,6 @@ namespace T1DCGM.EditorTools
             trainer.applicator = applicator;
             trainer.applicatorSensor = applicatorSensor;
             trainer.sensorMesh = SensorMesh();
-            trainer.lunchPad = lunchPad;
             trainer.calibrationGuide = calibrationGuide;
             trainer.tierButtons = tierRoot.gameObject;
             trainer.guidedButton = guided;
@@ -126,21 +118,67 @@ namespace T1DCGM.EditorTools
             if (trainer.rightController == null)
                 Debug.LogWarning("[T1D] 'Right Controller' not found under the XR Origin; the trainer will search at runtime.");
 
-            // Fallback (DESIGN.md): no passthrough -> simple virtual room instead of black.
-            var fallback = trainerGo.AddComponent<PassthroughFallback>();
-            fallback.xrCamera = cam;
-            fallback.cameraManager = cam.GetComponent<ARCameraManager>();
-            fallback.fallbackRoom = BuildFallbackRoom();
-            fallback.trainer = trainer;
+            // Cafeteria <-> passthrough for the arm steps (stays in the cafeteria if passthrough is not available).
+            var passthrough = trainerGo.AddComponent<RoomPassthrough>();
+            passthrough.xrCamera = cam;
+            passthrough.cameraManager = cam.GetComponent<ARCameraManager>();
+            passthrough.virtualRoom = room.gameObject;
+            passthrough.trainer = trainer;
+            passthrough.fade = BuildFadeSphere(cam.transform);
+            trainer.room = passthrough;
 
+            // The room's floor is hidden in passthrough; this one keeps the rig from falling.
             BuildPassthroughFloor();
+            return trainer;
+        }
 
-            EditorSceneManager.SaveScene(scene, k_CgmScenePath);
+        /// <summary>Black sphere around the head (inside faces drawn) used to fade between the cafeteria and passthrough.</summary>
+        static Renderer BuildFadeSphere(Transform head)
+        {
+            if (!s_Mats.ContainsKey("Fade"))
+            {
+                Lit("Fade", new Color(0f, 0f, 0f, 0f), 0f, 0f, true);
+                s_Mats["Fade"].SetFloat("_Cull", (float)CullMode.Off);
+                s_Mats["Fade"].renderQueue = (int)RenderQueue.Overlay;
+                EditorUtility.SetDirty(s_Mats["Fade"]);
+            }
+            var sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            sphere.name = "Fade (between cafeteria and passthrough)";
+            Object.DestroyImmediate(sphere.GetComponent<Collider>());
+            sphere.transform.SetParent(head, false);
+            sphere.transform.localScale = Vector3.one * 0.3f;
+            var r = sphere.GetComponent<Renderer>();
+            r.sharedMaterial = s_Mats["Fade"];
+            r.shadowCastingMode = ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            r.enabled = false;
+            return r;
+        }
+
+        /// <summary>The learner's CGM reader, on top of the left controller (like a watch), angled toward the eyes.</summary>
+        static TextMeshPro BuildWristReader(GameObject rig)
+        {
+            var hand = FindChild(rig, "Left Controller");
+            if (hand == null)
+            {
+                Debug.LogWarning("[T1D] 'Left Controller' not found under the XR Origin; no wrist CGM reader.");
+                return null;
+            }
+            var root = new GameObject("CGM Reader (wrist)").transform;
+            root.SetParent(hand, false);
+            root.SetLocalPositionAndRotation(new Vector3(0f, 0.045f, -0.02f), Quaternion.Euler(45f, 0f, 0f));
+            Box("Face", root, s_Mats["Dark"], new Vector3(0f, 0f, 0.004f), new Vector3(0.072f, 0.046f, 0.006f), false);
+            var text = Text3D("Reading", root, "", 0.16f, Color.white, new Vector2(0.066f, 0.042f));
+            text.enableAutoSizing = true;
+            text.fontSizeMin = 0.04f;
+            text.fontSizeMax = 0.16f;
+            text.lineSpacing = -20f;
+            return text;
         }
 
         /// <summary>
-        /// Invisible floor at the real floor height (y = 0). The XR Origin's gravity pulls the rig down, and the only
-        /// other floor (the fallback room's) is hidden while passthrough runs, so without this the learner falls through.
+        /// Invisible floor at the real floor height (y = 0). The XR Origin's gravity pulls the rig down, and the
+        /// cafeteria's floor is hidden while passthrough runs, so without this the learner falls through.
         /// </summary>
         static void BuildPassthroughFloor()
         {
@@ -220,25 +258,6 @@ namespace T1DCGM.EditorTools
             go.transform.localScale = scale;
             go.GetComponent<Renderer>().sharedMaterial = material;
             return go;
-        }
-
-        /// <summary>Plain room around the start point, shown only when passthrough is unavailable.</summary>
-        static GameObject BuildFallbackRoom()
-        {
-            var root = new GameObject("Virtual Room (no passthrough)");
-            var floor = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            floor.name = "Floor";
-            floor.transform.SetParent(root.transform, false);
-            floor.transform.localScale = new Vector3(0.7f, 1f, 0.7f);
-            floor.GetComponent<Renderer>().sharedMaterial = s_Mats["Floor"];
-            const float h = 2.7f, t = 0.1f, half = 3.5f;
-            var wall = s_Mats["Wall"];
-            Box("Wall N", root.transform, wall, new Vector3(0f, h / 2f, half), new Vector3(2f * half, h, t), false);
-            Box("Wall S", root.transform, wall, new Vector3(0f, h / 2f, -half), new Vector3(2f * half, h, t), false);
-            Box("Wall E", root.transform, wall, new Vector3(half, h / 2f, 0f), new Vector3(t, h, 2f * half), false);
-            Box("Wall W", root.transform, wall, new Vector3(-half, h / 2f, 0f), new Vector3(t, h, 2f * half), false);
-            root.SetActive(false);
-            return root;
         }
 
         static void ConfigurePassthroughCamera(Camera cam)

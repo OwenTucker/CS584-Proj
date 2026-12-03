@@ -16,14 +16,17 @@ namespace T1DCGM
     }
 
     /// <summary>
-    /// Runs the mixed-reality CGM application: intro, three-touch arm calibration, cleaning the site, applying a
-    /// one-piece (press-down) applicator to the back of the real upper arm, then a score. Guidance fades over attempts:
-    /// Guided (sleeve, zone, mirror, haptics), Haptics only, No help.
+    /// The pre-meal CGM habit, at a table in the cafeteria: intro, three-touch arm calibration, cleaning the site,
+    /// applying a one-piece (press-down) applicator to the back of the real upper arm, then a score. The arm steps run in
+    /// passthrough (the real room and arm), the rest in the cafeteria. A on the result starts lunch, whose glucose
+    /// readings come from this sensor. Guidance fades over attempts: Guided (sleeve, zone, mirror, haptics), Haptics only,
+    /// No help.
     /// </summary>
-    public class CGMApplicationTrainer : MonoBehaviour, ISceneGate
+    public class CGMApplicationTrainer : MonoBehaviour
     {
         [Header("Scene")]
         public ProgressBoard board;
+        [Tooltip("Optional: station that X moves in front of the learner. Leave empty for a fixed station in the room.")]
         public FollowStart station;
         public Camera xrCamera;
         public Transform rightController;
@@ -40,10 +43,17 @@ namespace T1DCGM
         [Tooltip("Sensor shown inside the applicator until it is applied.")]
         public GameObject applicatorSensor;
         public Mesh sensorMesh;
-        public SceneTeleportPad lunchPad;
         public GameObject tierButtons;
         public PressButton3D guidedButton, hapticsButton, noHelpButton;
         public AudioSource audioSource;
+
+        [Header("Lunch")]
+        [Tooltip("Started with A once the CGM is on; its glucose readings come from this sensor.")]
+        public LunchQuizManager lunch;
+        [Tooltip("Fades between the cafeteria and passthrough (the real room and arm) for the arm steps.")]
+        public RoomPassthrough room;
+        [Tooltip("Teleport targets, off until lunch starts: moving the rig would move the calibrated arm.")]
+        public Behaviour[] lockedUntilLunch;
 
         [Header("Controller tip")]
         [Tooltip("Point on the right controller that touches the skin. Tune so the cyan dot sits on the part you press against your arm.")]
@@ -75,6 +85,8 @@ namespace T1DCGM
         List<Vector2> m_OldSites = new List<Vector2>();
         bool m_Passthrough = true;
         string m_PassthroughNote = "";
+        bool m_LunchStarted;
+        float m_AttemptStart;
 
         static readonly Color k_Yellow = new Color(1f, 0.84f, 0.25f);
 
@@ -144,7 +156,7 @@ namespace T1DCGM
                 if (tipMaterial != null) m_Tip.GetComponent<Renderer>().sharedMaterial = tipMaterial;
             }
             m_OldSites = SiteHistory.Load();
-            if (lunchPad != null) lunchPad.gate = this;
+            SetTeleportLocked(true);
             if (tierButtons != null) tierButtons.SetActive(false);
             Enter(CgmStep.Intro);
         }
@@ -174,6 +186,9 @@ namespace T1DCGM
                     m_Arm.back = TipPosition;
                     Touched();
                     FinishCalibration();
+                    break;
+                case CgmStep.Result:
+                    StartLunch();
                     break;
             }
         }
@@ -271,7 +286,7 @@ namespace T1DCGM
 
         void OnRecalibrate(InputAction.CallbackContext _)
         {
-            if (step == CgmStep.Intro)
+            if (step == CgmStep.Intro || m_LunchStarted)
                 return;
             ReleaseHeld();
             board.ShowFeedback("Calibrating again.", FeedbackKind.Info);
@@ -314,8 +329,8 @@ namespace T1DCGM
             if (applicator != null) { applicator.gameObject.SetActive(true); applicator.Release(); }
             if (applicatorSensor != null) applicatorSensor.SetActive(true);
             if (tierButtons != null) tierButtons.SetActive(false);
-            if (lunchPad != null) lunchPad.SetAvailable(false);
             m_CleanTime = 0f;
+            m_AttemptStart = Time.time;
             Enter(CgmStep.Clean);
         }
 
@@ -331,6 +346,8 @@ namespace T1DCGM
         void Enter(CgmStep next)
         {
             step = next;
+            // Real room and arm for the arm steps; the cafeteria before and after.
+            if (room != null) room.Request(next >= CgmStep.CalibShoulder && next < CgmStep.Result);
             bool calibrated = m_Arm.valid && next >= CgmStep.Clean;
             bool guided = tier == GuidanceTier.Guided;
             ghost.SetVisible(calibrated && (guided || !m_Passthrough), calibrated && guided);
@@ -359,18 +376,19 @@ namespace T1DCGM
                 _ => $"APPLY  {(step == CgmStep.Remove ? 4 : (int)step - 3)} OF 4   ({TierName(tier).ToUpperInvariant()})",
             };
             float progress = (int)step / 9f;
-            const string figureHint = "\n\n<color=#ffd640>Yellow dot on the figure = where.</color>";
+            string figureHint = "\n\n<color=#ffd640>Yellow dot on the figure = where.</color>" +
+                (string.IsNullOrEmpty(m_PassthroughNote) || m_Passthrough ? "" : "\n\n" + m_PassthroughNote);
             const string calibControls = "A: record      B: start over";
             bool guided = tier == GuidanceTier.Guided;
 
             switch (step)
             {
                 case CgmStep.Intro:
-                    board.Show(counter, "Continuous Glucose Monitor", k_Yellow,
+                    board.Show(counter, "Before you eat: put on your CGM", k_Yellow,
                         "A CGM reads your glucose <b>every 5 minutes</b>, day and night.\n\n" +
-                        "Today: put one on <b>your own arm</b>, then use it at lunch." +
-                        (string.IsNullOrEmpty(m_PassthroughNote) ? "" : "\n\n" + m_PassthroughNote),
-                        "A: continue      X: move board", progress);
+                        "Put one on <b>your own arm</b>, then see how lunch changes your glucose.\n\n" +
+                        "<size=85%>The room switches to your real room so you can see your arm.</size>",
+                        station != null ? "A: start      X: move board" : "A: start", progress);
                     break;
                 case CgmStep.CalibShoulder:
                     board.Show(counter, "Top of your shoulder", Color.white,
@@ -540,20 +558,51 @@ namespace T1DCGM
             sb.AppendLine(Check(newSite, "New spot",
                 newSite ? "" : $"{nearest * 100f:0.0} cm from an old site. Keep 2.5 cm apart."));
             sb.AppendLine();
-            sb.Append("Readings start in about an hour, then <b>every 5 minutes</b>.");
+            sb.Append("Warm-up skipped for today: your CGM is <b>reading now</b>. Watch it at lunch.");
+
+            StudyLog.Cgm(m_Attempts, TierName(tier), m_PressPlacement.t, m_PressPlacement.angle, inZone, flat, m_PressTilt, newSite,
+                Time.time - m_AttemptStart);
 
             step = CgmStep.Result;
+            if (room != null) room.Request(false); // back to the cafeteria
             ghost.SetVisible(tier == GuidanceTier.Guided || !m_Passthrough, tier == GuidanceTier.Guided);
             ghost.ShowOutline(default, false, false);
             if (mirror != null) mirror.SetActive(false);
+            if (calibrationGuide != null) calibrationGuide.Show(-1);
             board.Show($"RESULT   ({TierName(tier).ToUpperInvariant()})", passed == 3 ? "CGM applied!" : $"Applied: {passed} of 3 checks",
                 passed == 3 ? new Color(0.45f, 0.95f, 0.55f) : k_Yellow, sb.ToString(),
-                "Next: teleport to LUNCH      Retry: poke a tray button", 1f);
+                "A: go eat lunch      Retry: poke a tray button", 1f);
             Play(passed == 3 ? ToneLibrary.Finish() : ToneLibrary.Success());
             if (tierButtons != null) tierButtons.SetActive(true);
-            if (lunchPad != null) lunchPad.SetAvailable(true);
             CgmSession.applied = true;
             CgmSession.attempts = m_Attempts;
+        }
+
+        /// <summary>CGM on: the station steps aside and lunch begins, with readings from this sensor.</summary>
+        void StartLunch()
+        {
+            if (m_LunchStarted)
+                return;
+            m_LunchStarted = true;
+            ReleaseHeld();
+            if (tierButtons != null) tierButtons.SetActive(false);
+            // The calibrated arm lives in tracking space; once the learner teleports it no longer matches, so hide it.
+            ghost.SetVisible(false, false);
+            if (m_AppliedSensor != null) m_AppliedSensor.SetActive(false);
+            if (mirror != null) mirror.SetActive(false);
+            SetTeleportLocked(false);
+            board.Show("LUNCH", "Your CGM is on", new Color(0.45f, 0.95f, 0.55f),
+                "Now let's see what lunch does to your glucose.\n\nYour reading is on your <b>left wrist</b>.",
+                "Follow the tablet", 1f);
+            Play(ToneLibrary.Success());
+            if (lunch != null) lunch.BeginLunch();
+        }
+
+        void SetTeleportLocked(bool locked)
+        {
+            if (lockedUntilLunch == null) return;
+            foreach (var b in lockedUntilLunch)
+                if (b != null) b.enabled = !locked;
         }
 
         static string Check(bool ok, string label, string why) =>
@@ -587,30 +636,33 @@ namespace T1DCGM
             if (audioSource != null && clip != null) audioSource.PlayOneShot(clip);
         }
 
-        /// <summary>Called by <see cref="PassthroughFallback"/>; without passthrough the sleeve is always shown.</summary>
-        public void SetPassthroughAvailable(bool available, string note)
+        /// <summary>
+        /// Called by <see cref="RoomPassthrough"/> when the view changes. Without the real arm in view (cafeteria, or no
+        /// passthrough) the virtual sleeve stands in for it. <paramref name="note"/> explains a failed passthrough.
+        /// </summary>
+        public void OnRoomChanged(bool realArmVisible, string note)
         {
-            m_Passthrough = available;
-            m_PassthroughNote = available ? "" : note;
+            m_Passthrough = realArmVisible;
+            if (!string.IsNullOrEmpty(note)) m_PassthroughNote = note;
+            if (m_LunchStarted)
+                return;
             if (step == CgmStep.Result)
                 ghost.SetVisible(tier == GuidanceTier.Guided || !m_Passthrough, tier == GuidanceTier.Guided);
-            else
-                Enter(step);
-            if (!available)
-                board.ShowFeedback("No passthrough: using a virtual room.", FeedbackKind.Info);
-        }
-
-        public bool TryLeave()
-        {
-            if (step == CgmStep.Result)
-                return true;
-            board.ShowFeedback("Finish applying your CGM first.", FeedbackKind.Error);
-            Play(ToneLibrary.Error());
-            return false;
+            else if (step != CgmStep.Intro)
+            {
+                bool calibrated = m_Arm.valid && step >= CgmStep.Clean;
+                bool guided = tier == GuidanceTier.Guided;
+                ghost.SetVisible(calibrated && (guided || !m_Passthrough), calibrated && guided);
+                if (!string.IsNullOrEmpty(note))
+                {
+                    ShowStep();
+                    board.ShowFeedback("No passthrough: your arm is the blue sleeve.", FeedbackKind.Info);
+                }
+            }
         }
     }
 
-    /// <summary>Carries a little state from the CGM scene to the lunch scene.</summary>
+    /// <summary>Whether the CGM went on before lunch, and in how many attempts.</summary>
     public static class CgmSession
     {
         public static bool applied;

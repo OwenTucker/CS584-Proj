@@ -17,6 +17,9 @@ namespace T1DCGM
         public Material lineMaterial;
         public TMP_Text valueText;
         public TMP_Text captionText;
+        [Tooltip("Second display that shows the same latest reading (the learner's CGM on their wrist).")]
+        public TMP_Text mirrorText;
+        public string mirrorPrefix = "<size=55%>CGM</size>\n";
         [Tooltip("Draw a fixed example on start (for pictures): a meal of previewEaten g counted as previewCounted g.")]
         public bool preview;
         public float previewEaten = 60f, previewCounted = 30f;
@@ -98,18 +101,24 @@ namespace T1DCGM
                 m_Line.SetPosition(i, Point(i * MinutesPerReading, readings[i]));
             }
 
-            if (valueText != null)
+            if (valueText != null || mirrorText != null)
             {
-                if (count == 0) { valueText.text = "--"; return; }
-                float v = readings[count - 1];
-                string trend = "";
-                if (count >= 4)
+                string text = "--";
+                if (count > 0)
                 {
-                    float slope = (v - readings[count - 4]) / (3f * MinutesPerReading); // mg/dL per minute
-                    trend = slope > 2f ? "  ^^" : slope > 1f ? "  ^" : slope < -2f ? "  vv" : slope < -1f ? "  v" : "  ->";
+                    float v = readings[count - 1];
+                    string trend = "";
+                    if (count >= 4)
+                    {
+                        float slope = (v - readings[count - 4]) / (3f * MinutesPerReading); // mg/dL per minute
+                        trend = slope > 2f ? "  ^^" : slope > 1f ? "  ^" : slope < -2f ? "  vv" : slope < -1f ? "  v" : "  ->";
+                    }
+                    string mg = v <= 40f ? "LOW" : Mathf.RoundToInt(v).ToString();
+                    text = $"<color=#{ColorUtility.ToHtmlStringRGB(ColorFor(v))}>{mg}</color><size=45%> mg/dL{trend}</size>";
                 }
-                string mg = v <= 40f ? "LOW" : Mathf.RoundToInt(v).ToString();
-                valueText.text = $"<color=#{ColorUtility.ToHtmlStringRGB(ColorFor(v))}>{mg}</color><size=45%> mg/dL{trend}</size>";
+                if (valueText != null) valueText.text = text;
+                if (mirrorText != null) mirrorText.text = mirrorPrefix + text;
+                if (count == 0) return;
             }
             if (captionText != null)
                 captionText.text = $"{(count - 1) * MinutesPerReading / 60f:0.0} h after lunch";

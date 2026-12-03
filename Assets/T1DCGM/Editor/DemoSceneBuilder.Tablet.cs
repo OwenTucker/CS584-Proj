@@ -174,6 +174,8 @@ namespace T1DCGM.EditorTools
             {
                 if (mf.sharedMesh == null || mf.GetComponent<TMP_Text>() != null || !mf.TryGetComponent<MeshRenderer>(out var mr))
                     continue;
+                if (!ActiveUnder(mf.transform, source)) // e.g. the serving sizes not shown in the bowl
+                    continue;
                 var m = toSource * mf.transform.localToWorldMatrix;
                 var part = new GameObject(mf.name, typeof(MeshFilter), typeof(MeshRenderer));
                 part.transform.SetParent(root, false);
@@ -186,6 +188,13 @@ namespace T1DCGM.EditorTools
                 r.shadowCastingMode = ShadowCastingMode.Off;
                 r.receiveShadows = false;
             }
+        }
+
+        static bool ActiveUnder(Transform t, Transform root)
+        {
+            for (; t != null && t != root; t = t.parent)
+                if (!t.gameObject.activeSelf) return false;
+            return true;
         }
 
         // Page 1: a plate of food and a question mark.

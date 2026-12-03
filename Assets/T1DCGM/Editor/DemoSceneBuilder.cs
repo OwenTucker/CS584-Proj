@@ -21,10 +21,8 @@ namespace T1DCGM.EditorTools
     public static partial class DemoSceneBuilder
     {
         const string k_Root = "Assets/T1DCGM";
-        const string k_CgmScenePath = k_Root + "/Scenes/CGMApplication.unity";
+        const string k_OldCgmScenePath = k_Root + "/Scenes/CGMApplication.unity";
         const string k_LunchScenePath = k_Root + "/Scenes/Lunch.unity";
-        const string k_CgmSceneName = "CGMApplication";
-        const string k_LunchSceneName = "Lunch";
         const string k_XROriginPrefab = "Assets/VRTemplateAssets/Prefabs/Setup/Complete XR Origin Set Up Variant.prefab";
         const string k_InterFont = "Assets/VRTemplateAssets/Fonts/Inter/Inter-Regular SDF.asset";
         const string k_InterTtf = "Assets/VRTemplateAssets/Fonts/Inter/Inter-Regular.ttf";
@@ -48,13 +46,18 @@ namespace T1DCGM.EditorTools
             {
                 PrepareAssets();
                 PassthroughPrototypeBuilder.EnableFeaturesMenu();
-                BuildLunchScene();
-                BuildCgmScene(); // last, so it is the scene left open
-                SetBuildScenes(k_CgmScenePath, k_LunchScenePath);
+                BuildLunchScene(); // one scene: CGM station in the cafeteria, then the buffet
+                SetBuildScenes(k_LunchScenePath);
+                // The CGM used to be its own scene; it now lives in the cafeteria. Drop the old generated scene.
+                EditorBuildSettings.scenes = EditorBuildSettings.scenes.Where(s => s.path != k_OldCgmScenePath).ToArray();
+                if (AssetDatabase.LoadAssetAtPath<SceneAsset>(k_OldCgmScenePath) != null)
+                    AssetDatabase.DeleteAsset(k_OldCgmScenePath);
                 AssetDatabase.SaveAssets();
                 EditorUtility.DisplayDialog("T1D CGM",
-                    "Built:\n" + k_CgmScenePath + " (opened, starts the demo)\n" + k_LunchScenePath +
-                    "\n\nScene 1 uses passthrough: run it over Quest Link with Passthrough over Meta Quest Link enabled.", "OK");
+                    "Built and opened:\n" + k_LunchScenePath +
+                    "\n\nYou start at the CGM table in the cafeteria; the arm steps switch to passthrough. Run over Quest Link " +
+                    "with Passthrough over Meta Quest Link enabled (without it your arm is shown as a sleeve)." +
+                    "\n\nSet the participant ID on the 'Study Settings' object before each session.", "OK");
             }
             catch (System.Exception e)
             {

@@ -1,0 +1,1307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T1D CGM Trainer (2D)</title>
+<link rel="stylesheet" href="fonts.css">
+<style>
+:root {
+  --bg: #12171f; --panel: #0f141bf2; --panel-2: #1a222d; --text: #ffffff; --muted: #9eb3cc;
+  --gold: #ffd640; --green: #59e673; --high: #ffa626; --low: #ff4d4d; --ate: #c7d6eb; --blue: #2680f2;
+  --wall: #e5ddd0; --floor: #8c6440;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font-family: "Atkinson Hyperlegible", "Segoe UI", system-ui, sans-serif; color: var(--text);
+  background: linear-gradient(180deg, #d9cfbf 0%, #cfc3b0 58%, #8c6440 58%, #6e4c30 100%);
+  display: flex; flex-direction: column; min-height: 100vh;
+}
+button { font-family: inherit; }
+header {
+  display: flex; align-items: center; gap: 16px; padding: 10px 16px;
+  background: #0b0f15; border-bottom: 1px solid #222c38;
+}
+.brand { font-weight: 700; font-style: italic; letter-spacing: 2px; font-size: 20px; }
+.brand .vr { color: #62d6ff; } .brand .dash { color: #ff5a6e; }
+.brand small { font-style: normal; letter-spacing: 0; color: var(--muted); font-weight: 400; margin-left: 8px; font-size: 13px; }
+.spacer { flex: 1; }
+.wrist {
+  display: flex; align-items: center; gap: 10px; background: #1b2430; border: 2px solid #33414f;
+  border-radius: 14px; padding: 6px 14px; min-width: 190px;
+}
+.wrist .lbl { font-size: 12px; color: var(--muted); letter-spacing: 2px; }
+.wrist .val { font-size: 22px; font-weight: 700; }
+.wrist .val small { font-size: 12px; color: var(--muted); font-weight: 400; }
+main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 440px; gap: 16px; padding: 16px; }
+@media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+#stage {
+  background: #f4efe6; border-radius: 18px; color: #1b2028; position: relative; overflow: hidden;
+  min-height: 560px; display: flex; align-items: center; justify-content: center; padding: 16px;
+  box-shadow: 0 8px 30px #0005;
+}
+#panel {
+  background: var(--panel); border-radius: 18px; padding: 20px 22px; display: flex; flex-direction: column; gap: 12px;
+  box-shadow: 0 8px 30px #0006; border: 1px solid #263243; align-self: start;
+}
+.counter-row { display: flex; align-items: center; gap: 12px; }
+#pCounter { color: var(--muted); font-weight: 700; letter-spacing: 3px; font-size: 13px; flex: 1; }
+#progress { width: 45%; height: 6px; background: #ffffff1f; border-radius: 3px; overflow: hidden; }
+#progress > div { height: 100%; width: 0; background: #59d980; transition: width .3s; }
+#pTitle { margin: 0; font-size: 28px; line-height: 1.15; }
+#pBody { font-size: 19px; line-height: 1.45; }
+#pBody small { font-size: 15px; color: var(--muted); }
+#pExtra:empty, #pFeedback:empty { display: none; }
+#pFeedback { font-weight: 700; font-size: 17px; padding: 8px 12px; border-radius: 10px; background: #ffffff10; }
+#pFeedback.success { color: var(--green); } #pFeedback.error { color: var(--low); } #pFeedback.info { color: #dfe8f5; }
+#pButtons { display: flex; gap: 10px; flex-wrap: wrap; }
+#pControls { background: #26496f99; border-radius: 10px; padding: 8px 12px; color: #d9ebff; font-weight: 700; font-size: 14px; }
+#pControls:empty { display: none; }
+.btn {
+  border: 0; border-radius: 12px; padding: 12px 20px; font-size: 17px; font-weight: 700; cursor: pointer;
+  color: #fff; background: #3a4656; box-shadow: 0 3px 0 #0006; transition: transform .05s;
+}
+.btn:active { transform: translateY(2px); box-shadow: 0 1px 0 #0006; }
+.btn.primary { background: #2e9e4f; } .btn.blue { background: var(--blue); } .btn.red { background: #d93838; }
+.btn.small { padding: 8px 12px; font-size: 15px; }
+.btn:disabled { opacity: .45; cursor: default; }
+footer { padding: 6px 16px; color: #ffffffb3; font-size: 13px; display: flex; gap: 12px; align-items: center; background: #0b0f15cc; }
+footer button { background: none; border: 1px solid #ffffff55; color: #fff; border-radius: 8px; padding: 3px 10px; cursor: pointer; font-size: 12px; }
+.hidden { display: none !important; }
+.dots span { color: #567; margin-right: 6px; } .dots span.on { color: #fff; }
+
+/* setup */
+.setup { max-width: 520px; color: #1b2028; }
+.setup h2 { margin-top: 0; }
+.setup label { display: block; font-weight: 700; margin: 14px 0 6px; }
+.setup input[type=text] { font-size: 20px; padding: 8px 12px; border-radius: 10px; border: 2px solid #b8c2cf; width: 220px; font-family: inherit; }
+.setup .note { color: #4a5568; font-size: 15px; }
+.saved-logs a { display: block; color: #1d5fbf; font-size: 14px; }
+
+/* CGM stage */
+.cgm { display: flex; gap: 18px; align-items: flex-start; width: 100%; justify-content: center; flex-wrap: wrap; }
+.arm-wrap { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+#arm { width: 420px; max-width: 100%; height: auto; touch-action: none; border-radius: 14px; background: #e9e2d6; }
+.turn { display: flex; gap: 8px; align-items: center; }
+.turn input { width: 160px; }
+.side { display: flex; flex-direction: column; gap: 10px; width: 240px; }
+#compass { width: 200px; height: 200px; align-self: center; }
+.caption { font-size: 13px; color: #4a5568; text-align: center; }
+.tray { background: #1a9a9e; border-radius: 14px; padding: 12px; display: flex; flex-wrap: wrap; gap: 10px; box-shadow: inset 0 -4px 0 #0003; }
+.tray-label { width: 100%; color: #fff; font-weight: 700; font-size: 13px; letter-spacing: 2px; }
+.tool { border: 0; border-radius: 12px; padding: 10px; cursor: pointer; font-family: inherit; font-weight: 700; font-size: 14px; display: flex; flex-direction: column; align-items: center; gap: 4px; background: #ffffffd9; color: #1b2028; width: 100px; }
+.tool.held { outline: 4px solid var(--gold); }
+.tool svg { width: 56px; height: 56px; }
+.tiers { display: flex; flex-direction: column; gap: 6px; }
+.tiers .title { font-weight: 700; color: #b8860b; letter-spacing: 2px; font-size: 13px; }
+.buzz { animation: buzz .15s linear; }
+.buzz-strong { animation: buzzStrong .15s linear; }
+@keyframes buzz { 0%,100% { transform: translate(0,0); } 25% { transform: translate(-2px,1px); } 75% { transform: translate(2px,-1px); } }
+@keyframes buzzStrong { 0%,100% { transform: translate(0,0); } 25% { transform: translate(-6px,2px); } 75% { transform: translate(6px,-2px); } }
+
+/* lunch stage */
+.lunch { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.station-title { font-weight: 700; font-size: 15px; letter-spacing: 2px; color: #6a5a48; }
+#bowl { width: 760px; max-width: 100%; height: auto; border-radius: 12px; }
+.name-card { background: #fff; border-radius: 6px; padding: 6px 12px; box-shadow: 0 2px 6px #0002; font-weight: 700; text-align: center; color: #262b33; }
+.name-card small { display: block; color: #5a6270; font-weight: 400; font-size: 12px; }
+.cups { display: flex; gap: 18px; align-items: flex-end; flex-wrap: wrap; justify-content: center; }
+.cup { text-align: center; font-weight: 700; font-size: 14px; color: #262b33; }
+.cups-total { font-weight: 700; font-size: 20px; color: #a17800; }
+.build { display: flex; gap: 22px; align-items: center; flex-wrap: wrap; justify-content: center; }
+.board { background: linear-gradient(#a8763f, #8b5e2f); border-radius: 12px; padding: 14px; display: grid; gap: 12px; box-shadow: 0 6px 14px #0004; }
+.supply { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.supply .item { cursor: grab; touch-action: none; }
+.plate {
+  position: relative; border-radius: 50%; background: radial-gradient(circle, #fbfaf7 0 63%, #eeebe4 64% 92%, #d9d4ca 93% 100%);
+  box-shadow: 0 8px 18px #0003; touch-action: none; flex-shrink: 0;
+}
+.plate .item { position: absolute; cursor: grab; touch-action: none; }
+.item svg { display: block; filter: drop-shadow(0 2px 2px #0004); }
+.dragging { position: fixed; pointer-events: none; z-index: 50; opacity: .9; }
+.carb-tag { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: #000c; color: #fff; padding: 2px 6px; border-radius: 6px; font-weight: 700; font-size: 13px; pointer-events: none; white-space: nowrap; }
+.target-chip { font-size: 18px; font-weight: 700; color: #8a6d00; }
+.restart { position: absolute; right: 14px; bottom: 14px; }
+.picture { display: flex; flex-direction: column; align-items: center; gap: 12px; color: #262b33; font-size: 18px; text-align: center; }
+.picture .big { font-size: 46px; font-weight: 700; color: #b8860b; }
+.ctrl-row { display: flex; gap: 12px; align-items: center; text-align: left; }
+.badge { background: #2b3440; color: #fff; border-radius: 999px; padding: 4px 12px; font-weight: 700; min-width: 80px; text-align: center; font-size: 14px; }
+
+/* tablet widgets */
+.estimate { text-align: center; }
+.estimate .cap { color: var(--muted); font-size: 14px; }
+.estimate .value { font-size: 64px; font-weight: 700; line-height: 1; }
+.estimate .value small { font-size: 28px; color: var(--muted); }
+.adjust { display: flex; gap: 8px; justify-content: center; margin-top: 10px; }
+.bars { display: grid; grid-template-columns: 96px 1fr auto; gap: 8px 10px; align-items: center; font-size: 15px; }
+.bars .label { text-align: right; color: #dfe8f5; }
+.bar { height: 18px; border-radius: 5px; width: 0; transition: width .6s cubic-bezier(.2,.8,.3,1); }
+.bar-wrap { display: flex; align-items: center; gap: 8px; }
+.bar-val { font-weight: 700; white-space: nowrap; }
+.chip { font-weight: 700; font-size: 15px; white-space: nowrap; }
+#graph { width: 100%; height: auto; background: #0b1016; border-radius: 10px; }
+.graph-head { display: flex; justify-content: space-between; align-items: baseline; }
+.graph-head .v { font-size: 26px; font-weight: 700; }
+.graph-head .c { color: var(--muted); font-size: 13px; }
+.stars { font-size: 30px; letter-spacing: 4px; }
+.legend { color: var(--muted); font-size: 13px; }
+.checks div { margin-bottom: 6px; }
+.checks small { display: block; color: var(--muted); margin-left: 54px; font-size: 14px; }
+.pass { color: #7f7; font-weight: 700; } .miss { color: #f77; font-weight: 700; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="vr">VR</span><span class="dash">-</span>T1D <small>2D study version</small></div>
+  <div class="spacer"></div>
+  <div class="wrist" title="Your CGM reader">
+    <div class="lbl">CGM</div>
+    <div class="val" id="wristValue"><small>not on yet</small></div>
+  </div>
+</header>
+<main>
+  <section id="stage" aria-live="polite"></section>
+  <aside id="panel">
+    <div class="counter-row"><div id="pCounter"></div><div id="progress"><div></div></div></div>
+    <h1 id="pTitle"></h1>
+    <div id="pBody"></div>
+    <div id="pExtra"></div>
+    <div id="pFeedback"></div>
+    <div id="pButtons"></div>
+    <div id="pControls"></div>
+  </aside>
+</main>
+<footer>
+  <span id="sessionInfo">No session</span>
+  <span class="spacer"></span>
+  <button id="saveLog" type="button">Save log (CSV)</button>
+</footer>
+
+<script>
+'use strict';
+/* =====================================================================================================================
+   T1D CGM Trainer, 2D version for the within-subjects user study (VR vs 2D).
+   Same flow, rules, numbers and log columns as the Unity/VR version:
+     1. Before you eat: put on a CGM (clean, pick up, place flat on the back of the left upper arm, pull away).
+     2. Lunch: guess the carbs in two served dishes, build two plates to random targets, see the CGM trace for each.
+   The arm placement is recorded in the same (t, angle) coordinates as the VR arm model, so "in the zone" means the same
+   thing in both conditions. Log columns match Assets/T1DCGM/Scripts/Shared/StudyLog.cs.
+   ===================================================================================================================== */
+
+// ---------------------------------------------------------------- constants (mirroring the Unity scripts)
+const CUP_ML = 237;
+const CLOSE_GRAMS = 7.5;                                   // TabletChart.CloseGrams
+const ZONE = { tMin: 0.3, tMax: 0.75, halfAngle: 50 };     // ArmModel
+const MAX_TILT = 20, CLEAN_SECONDS = 2.5, MIN_SITE_SPACING = 0.025;
+const ARM_LENGTH = 0.30, ARM_RADIUS = 0.045;               // metres; used for site spacing
+const RICE_SERVINGS = [1, 1.5, 2], PASTA_SERVINGS = [1.5, 2, 2.5];
+const ADJUST = [-10, -5, 5, 10];
+const MIN_TARGET = 25, MAX_TARGET = 100;
+const START_GLUCOSE = [95, 130];
+const COLORS = { inRange: '#59e673', high: '#ffa626', low: '#ff4d4d', ate: '#c7d6eb', gold: '#ffd640' };
+const LOG_HEADER = 'time_iso,participant,condition,elapsed_s,event,item,served,actual_g,answer_g,error_g,abs_error_g,duration_s,' +
+  'arm_t,arm_angle_deg,in_zone,flat,tilt_deg,new_spot,tier,attempt,notes';
+
+const $ = (id) => document.getElementById(id);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const rad = (d) => d * Math.PI / 180, deg = (r) => r * 180 / Math.PI;
+const wrap = (a) => ((a + 180) % 360 + 360) % 360 - 180;
+const g0 = (v) => (Math.round(v * 10) / 10).toString();   // "0.#"
+const capital = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
+const randInt = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
+/** FoodData.Cups: "1 1/2 cups" to the nearest quarter. */
+function cupsText(cups) {
+  const q = Math.round(cups * 4), whole = Math.floor(q / 4), rest = q % 4;
+  const frac = ['', '1/4', '1/2', '3/4'][rest];
+  const amount = whole === 0 ? (frac || '0') : (frac ? `${whole} ${frac}` : `${whole}`);
+  return amount + (q > 4 ? ' cups' : ' cup');
+}
+
+// ---------------------------------------------------------------- study log
+function isoLocal(d = new Date()) {
+  const p = (n, w = 2) => String(n).padStart(w, '0');
+  const off = -d.getTimezoneOffset(), sign = off >= 0 ? '+' : '-';
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}` +
+    `${sign}${p(Math.floor(Math.abs(off) / 60))}:${p(Math.abs(off) % 60)}`;
+}
+
+const Log = {
+  participant: 'P00', condition: '2D', start: 0, rows: [], key: null,
+  begin(participant, condition) {
+    this.participant = (participant || 'P00').trim() || 'P00';
+    this.condition = condition || '2D';
+    this.start = performance.now();
+    this.rows = [];
+    const d = new Date(), p = (n) => String(n).padStart(2, '0');
+    this.file = `${this.participant}_${this.condition}_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.csv`;
+    this.key = 't1dcgm_log_' + this.file;
+    this.row('session_start');
+    $('sessionInfo').textContent = `Participant ${this.participant} · ${this.condition} · log: ${this.file}`;
+  },
+  row(evt, o = {}) {
+    const f = (v, d) => v == null || Number.isNaN(v) ? '' : (d == null ? g0(v) : Number(v).toFixed(d));
+    const b = (v) => v == null ? '' : (v ? '1' : '0');
+    const err = o.actual != null && o.answer != null ? o.answer - o.actual : null;
+    const cols = [isoLocal(), this.participant, this.condition, ((performance.now() - this.start) / 1000).toFixed(2), evt,
+      o.item || '', o.served || '', f(o.actual), f(o.answer), f(err), f(err == null ? null : Math.abs(err)), f(o.duration, 2),
+      f(o.t, 3), f(o.angle, 1), b(o.inZone), b(o.flat), f(o.tilt, 1), b(o.newSpot), o.tier || '', o.attempt ?? '', o.notes || ''];
+    this.rows.push(cols.map(csvCell).join(','));
+    try { if (this.key) localStorage.setItem(this.key, this.csv()); } catch (e) { /* storage full or blocked: download still works */ }
+  },
+  csv() { return LOG_HEADER + '\n' + this.rows.join('\n') + '\n'; },
+  download() { if (this.key) downloadText(this.file, this.csv()); },
+};
+function csvCell(s) { s = String(s); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
+function downloadText(name, text) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+$('saveLog').addEventListener('click', () => { if (Log.key) { Log.row('log_saved'); Log.download(); } });
+
+// ---------------------------------------------------------------- saved CGM sites (SiteHistory)
+const SITE_KEY = 't1dcgm_sites';
+const Sites = {
+  load() { try { return JSON.parse(localStorage.getItem(SITE_KEY) || '[]'); } catch (e) { return []; } },
+  add(site) { const l = this.load(); l.push(site); while (l.length > 6) l.shift(); try { localStorage.setItem(SITE_KEY, JSON.stringify(l)); } catch (e) {} },
+  clear() { try { localStorage.removeItem(SITE_KEY); } catch (e) {} },
+};
+function skinDistance(a, b) {
+  const along = (a.t - b.t) * ARM_LENGTH, around = rad(wrap(a.angle - b.angle)) * ARM_RADIUS;
+  return Math.hypot(along, around);
+}
+
+// ---------------------------------------------------------------- panel (the board / tablet)
+const Panel = {
+  feedbackTimer: 0, primary: null,
+  show({ counter = '', title = '', color = '#fff', body = '', controls = '', progress = null, buttons = [], extra = null }) {
+    $('pCounter').innerHTML = counter;
+    $('pTitle').innerHTML = title; $('pTitle').style.color = color;
+    $('pBody').innerHTML = body;
+    $('pControls').innerHTML = controls;
+    $('progress').style.visibility = progress == null ? 'hidden' : 'visible';
+    $('progress').firstElementChild.style.width = `${Math.round((progress || 0) * 100)}%`;
+    const ex = $('pExtra'); ex.innerHTML = ''; if (extra) ex.appendChild(extra);
+    this.buttons(buttons);
+    this.clearFeedback();
+  },
+  buttons(list) {
+    const box = $('pButtons'); box.innerHTML = ''; this.primary = null;
+    for (const b of list) {
+      const el = document.createElement('button');
+      el.className = 'btn ' + (b.kind || '');
+      el.innerHTML = b.label; el.type = 'button';
+      el.addEventListener('click', b.onClick);
+      box.appendChild(el);
+      if (b.primary) this.primary = el;
+    }
+  },
+  feedback(msg, kind = 'info', seconds = 6) {
+    const f = $('pFeedback'); f.innerHTML = msg; f.className = kind;
+    clearTimeout(this.feedbackTimer);
+    if (seconds > 0) this.feedbackTimer = setTimeout(() => { f.innerHTML = ''; }, seconds * 1000);
+  },
+  clearFeedback() { clearTimeout(this.feedbackTimer); $('pFeedback').innerHTML = ''; },
+};
+document.addEventListener('keydown', (e) => {
+  const tag = document.activeElement?.tagName;
+  if (e.key === 'Enter' && Panel.primary && !Panel.primary.disabled && tag !== 'INPUT' && tag !== 'BUTTON') {
+    e.preventDefault(); Panel.primary.click();
+  }
+});
+
+// ---------------------------------------------------------------- wrist CGM reader
+function glucoseColor(mg) { return mg < 70 ? COLORS.low : mg > 180 ? COLORS.high : COLORS.inRange; }
+function setWrist(mg, trend = '') {
+  const w = $('wristValue');
+  if (mg == null) { w.innerHTML = '<small>not on yet</small>'; return; }
+  const v = mg <= 40 ? 'LOW' : Math.round(mg);
+  w.innerHTML = `<span style="color:${glucoseColor(mg)}">${v}</span> <small>mg/dL${trend}</small>`;
+}
+
+// ---------------------------------------------------------------- CGM model (CgmGraph.Simulate)
+function noise2(x, y) {
+  // Smooth value noise in [0,1], stands in for Mathf.PerlinNoise (only adds small sensor wobble).
+  const h = (i, j) => { const s = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return s - Math.floor(s); };
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const sm = (t) => t * t * (3 - 2 * t);
+  const a = h(xi, yi), b = h(xi + 1, yi), c = h(xi, yi + 1), d = h(xi + 1, yi + 1);
+  return a + (b - a) * sm(xf) + (c - a) * sm(yf) + (a - b - c + d) * sm(xf) * sm(yf);
+}
+function simulate(eatenCarbs, dosedCarbs, hours = 4, start = 110) {
+  const mgPerGram = 3, carbTau = 40, insulinTau = 55, n = Math.round(hours * 60 / 5) + 1, out = [];
+  const absorbed = (t, tau) => 1 - (1 + t / tau) * Math.exp(-t / tau);
+  for (let i = 0; i < n; i++) {
+    const t = i * 5;
+    let g = start + mgPerGram * (eatenCarbs * absorbed(t, carbTau) - dosedCarbs * absorbed(t, insulinTau));
+    g += (noise2(i * 0.37, eatenCarbs * 0.01) - 0.5) * 6;
+    out.push(clamp(g, 40, 400));
+  }
+  return out;
+}
+
+// =====================================================================================================================
+//   PART 1: CGM application
+// =====================================================================================================================
+const TIERS = { Guided: 'Guided', HapticsOnly: 'Haptics only', NoHelp: 'No help' };
+
+/** Left upper arm drawn as a cylinder the learner can turn. Clicks map to (t, angle) exactly like ArmModel.Locate. */
+class ArmView {
+  constructor(canvas) {
+    this.c = canvas; this.ctx = canvas.getContext('2d');
+    this.cx = 260; this.R = 74; this.top = 112; this.bottom = 540; this.phi = 90;
+    this.hover = null;
+  }
+  get L() { return this.bottom - this.top; }
+  /** Screen point (canvas px) -> placement on the arm, or null if off the arm. */
+  locate(x, y) {
+    const u = (x - this.cx) / this.R;
+    if (Math.abs(u) >= 1 || y < this.top || y > this.bottom) return null;
+    const s = deg(Math.asin(u));
+    const angle = wrap(this.phi - s);                 // left arm: positive toward the outside
+    const t = (y - this.top) / this.L;
+    const tilt = Math.abs(s);                          // the applicator is pushed straight into the screen
+    const inZone = t >= ZONE.tMin && t <= ZONE.tMax && Math.abs(angle) <= ZONE.halfAngle;
+    return { t, angle, tilt, inZone, flat: tilt <= MAX_TILT, x, y, u };
+  }
+  /** Screen x for an arm angle, or null when that side faces away. */
+  xFor(angle) {
+    const s = wrap(this.phi - angle);
+    if (Math.abs(s) >= 90) return null;
+    return this.cx + this.R * Math.sin(rad(s));
+  }
+  draw(o) {
+    const { ctx, cx, R, top, bottom, L } = this;
+    ctx.clearRect(0, 0, this.c.width, this.c.height);
+    for (let px = -R; px <= R; px++) {
+      const u = px / R, s = Math.asin(clamp(u, -1, 1));
+      const shade = 0.58 + 0.42 * Math.cos(s);
+      ctx.fillStyle = `rgb(${Math.round(226 * shade)},${Math.round(176 * shade)},${Math.round(146 * shade)})`;
+      ctx.fillRect(cx + px, top, 1.2, L);
+      const angle = wrap(this.phi - deg(s));
+      if (o.showZone && Math.abs(angle) <= ZONE.halfAngle) {
+        ctx.fillStyle = 'rgba(60,230,110,0.42)';
+        ctx.fillRect(cx + px, top + ZONE.tMin * L, 1.2, (ZONE.tMax - ZONE.tMin) * L);
+      }
+    }
+    // rounded shoulder and elbow ends
+    ctx.fillStyle = 'rgb(214,166,138)';
+    ctx.beginPath(); ctx.ellipse(cx, top, R, 26, 0, Math.PI, 0); ctx.fill();
+    ctx.fillStyle = 'rgb(200,154,128)';
+    ctx.beginPath(); ctx.ellipse(cx, bottom, R * 0.92, 24, 0, 0, Math.PI); ctx.fill();
+    ctx.fillStyle = 'rgba(190,146,120,0.8)'; ctx.fillRect(cx - R * 0.8, bottom + 18, R * 1.6, 40);
+    ctx.fillStyle = '#6a5a48'; ctx.font = '700 14px "Atkinson Hyperlegible", sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('SHOULDER', cx, top - 36); ctx.fillText('ELBOW', cx, bottom + 78);
+    // which side faces the viewer
+    ctx.fillStyle = '#2b3440'; ctx.font = '700 16px "Atkinson Hyperlegible", sans-serif';
+    ctx.fillText('Facing you: ' + sideName(this.phi), cx, 30);
+    // old sites (guided view only, like the VR sleeve) and the applied sensor
+    if (o.oldSites) for (const s of o.oldSites) this.dot(s, 'rgba(255,60,60,0.85)', 7);
+    if (o.sensor) this.sensorAt(o.sensor);
+    // held tool
+    if (o.tool && this.hover) {
+      const h = this.hover;
+      if (o.tool === 'wipe') {
+        ctx.fillStyle = 'rgba(245,248,255,0.95)'; ctx.strokeStyle = '#9aa8b8'; ctx.lineWidth = 2;
+        roundRect(ctx, h.x - 22, h.y - 22, 44, 44, 6); ctx.fill(); ctx.stroke();
+      } else if (o.tool === 'applicator') {
+        const loc = this.locate(h.x, h.y);
+        const r = 0.0255 / ARM_RADIUS * R; // applicator body radius
+        const squash = loc ? Math.cos(rad(loc.tilt)) : 1;
+        let col = '#4a5566';
+        if (o.guidedOutline && loc) col = loc.inZone && loc.flat ? '#2fd35b' : '#e24646';
+        ctx.lineWidth = 4; ctx.strokeStyle = col; ctx.fillStyle = 'rgba(236,236,230,0.55)';
+        ctx.beginPath(); ctx.ellipse(h.x, h.y, r * squash, r, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = '#f2bf26'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.ellipse(h.x, h.y, r * squash * 0.78, r * 0.78, 0, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+  }
+  dot(site, color, size) {
+    const x = this.xFor(site.angle); if (x == null) return;
+    const y = this.top + site.t * this.L;
+    const squash = Math.cos(rad(wrap(this.phi - site.angle)));
+    this.ctx.fillStyle = color;
+    this.ctx.beginPath(); this.ctx.ellipse(x, y, size * squash, size, 0, 0, Math.PI * 2); this.ctx.fill();
+  }
+  sensorAt(site) {
+    const x = this.xFor(site.angle); if (x == null) return;
+    const y = this.top + site.t * this.L, r = 0.0175 / ARM_RADIUS * this.R;
+    const squash = Math.cos(rad(wrap(this.phi - site.angle)));
+    const ctx = this.ctx;
+    ctx.fillStyle = '#f5f5f5'; ctx.strokeStyle = '#b9bec6'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(x, y, r * squash, r, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#d8dce2'; ctx.beginPath(); ctx.ellipse(x, y, r * squash * 0.35, r * 0.35, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  canvasPoint(ev) {
+    const r = this.c.getBoundingClientRect();
+    return { x: (ev.clientX - r.left) * this.c.width / r.width, y: (ev.clientY - r.top) * this.c.height / r.height };
+  }
+}
+
+function sideName(phi) {
+  const a = wrap(phi);
+  if (Math.abs(a) <= 22.5) return 'BACK of the arm';
+  if (Math.abs(a) >= 157.5) return 'FRONT of the arm';
+  if (a > 0) return a < 67.5 ? 'back / OUTSIDE' : a <= 112.5 ? 'OUTSIDE of the arm' : 'front / OUTSIDE';
+  return a > -67.5 ? 'back / INSIDE' : a >= -112.5 ? 'INSIDE of the arm' : 'front / INSIDE';
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+/** Top view of the arm: which side the viewer is looking at. */
+function drawCompass(canvas, phi) {
+  const ctx = canvas.getContext('2d'), W = canvas.width, c = W / 2, r = W * 0.22;
+  ctx.clearRect(0, 0, W, W);
+  // torso outline for orientation (seen from above: body to the right of the left arm)
+  ctx.fillStyle = '#d9cbb8'; roundRect(ctx, c + r * 1.25, c - r * 1.1, r * 1.6, r * 2.2, r * 0.5); ctx.fill();
+  ctx.fillStyle = '#e2b292'; ctx.strokeStyle = '#a77c63'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(c, c, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  // zone arc on the back
+  ctx.strokeStyle = 'rgba(40,200,90,0.9)'; ctx.lineWidth = 6;
+  const toScreen = (angle) => rad(90 + angle); // back (0) points down the screen, outside (+90) to the left
+  ctx.beginPath(); ctx.arc(c, c, r, toScreen(-ZONE.halfAngle), toScreen(ZONE.halfAngle)); ctx.stroke();
+  ctx.fillStyle = '#2b3440'; ctx.font = '700 12px "Atkinson Hyperlegible", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const lab = (text, angle, d) => { const a = toScreen(angle); ctx.fillText(text, c + Math.cos(a) * d, c + Math.sin(a) * d); };
+  lab('BACK', 0, r + 16); lab('FRONT', 180, r + 16); lab('OUT', 90, r + 20); lab('IN', -90, r + 14);
+  // eye: the viewer looks at side phi
+  const a = toScreen(phi), ex = c + Math.cos(a) * (r + 52), ey = c + Math.sin(a) * (r + 52);
+  ctx.strokeStyle = '#1d5fbf'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(c + Math.cos(a) * (r + 6), c + Math.sin(a) * (r + 6)); ctx.stroke();
+  ctx.fillStyle = '#1d5fbf'; ctx.beginPath(); ctx.arc(ex, ey, 9, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ex, ey, 3.5, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#4a5568'; ctx.font = '11px "Atkinson Hyperlegible", sans-serif';
+  ctx.fillText('top view, left arm', c, W - 8);
+}
+
+const Cgm = {
+  step: 'intro', tier: 'Guided', attempts: 0, held: null, cleanTime: 0, attemptStart: 0,
+  press: null, pressXY: null, sensor: null, oldSites: [], lastMove: null, wasGood: false, nextBuzz: 0, rubbing: false,
+  view: null,
+
+  start() {
+    this.oldSites = Sites.load();
+    this.renderStage();
+    this.enter('intro');
+  },
+
+  renderStage() {
+    $('stage').innerHTML = `
+      <div class="cgm">
+        <div class="arm-wrap" id="armWrap">
+          <canvas id="arm" width="520" height="640" aria-label="Your left upper arm"></canvas>
+          <div class="turn">
+            <button class="btn small" id="turnL" type="button">◀ Turn</button>
+            <input type="range" id="turnSlider" min="-180" max="180" step="5" aria-label="Turn the arm">
+            <button class="btn small" id="turnR" type="button">Turn ▶</button>
+          </div>
+        </div>
+        <div class="side">
+          <canvas id="compass" width="220" height="220"></canvas>
+          <div class="caption">Your <b>left</b> upper arm. The blue eye shows the side you are looking at. Turn with ◀ ▶ or the arrow keys.</div>
+          <div class="tray">
+            <div class="tray-label">SUPPLY TRAY</div>
+            <button class="tool" id="toolWipe" type="button">${svgWipe()}alcohol wipe</button>
+            <button class="tool" id="toolApp" type="button">${svgApplicator()}CGM applicator</button>
+          </div>
+          <div class="tiers hidden" id="tiers">
+            <div class="title">TRY AGAIN</div>
+            <button class="btn small primary" data-tier="Guided" type="button">GUIDED</button>
+            <button class="btn small blue" data-tier="HapticsOnly" type="button">HAPTICS</button>
+            <button class="btn small red" data-tier="NoHelp" type="button">NO HELP</button>
+          </div>
+        </div>
+      </div>`;
+    this.view = new ArmView($('arm'));
+    const turn = (d) => { this.view.phi = wrap(this.view.phi + d); $('turnSlider').value = this.view.phi; this.redraw(); };
+    $('turnL').onclick = () => turn(-15);
+    $('turnR').onclick = () => turn(15);
+    $('turnSlider').value = this.view.phi;
+    $('turnSlider').oninput = (e) => { this.view.phi = Number(e.target.value); this.redraw(); };
+    this.keyHandler = (e) => {
+      if (document.activeElement?.id === 'turnSlider') return; // the slider handles its own arrow keys
+      if (e.key === 'ArrowLeft') { turn(-15); e.preventDefault(); }
+      else if (e.key === 'ArrowRight') { turn(15); e.preventDefault(); }
+      else if (e.key === 'Escape') this.drop();
+    };
+    document.addEventListener('keydown', this.keyHandler);
+    $('toolWipe').onclick = () => this.pickUp('wipe');
+    $('toolApp').onclick = () => this.pickUp('applicator');
+    for (const b of document.querySelectorAll('#tiers button')) b.onclick = () => this.retry(b.dataset.tier);
+    const arm = $('arm');
+    arm.addEventListener('pointermove', (e) => this.onMove(e));
+    arm.addEventListener('pointerdown', (e) => this.onDown(e));
+    arm.addEventListener('pointerup', () => { this.rubbing = false; });
+    arm.addEventListener('pointerleave', () => { this.view.hover = null; this.rubbing = false; this.redraw(); });
+    this.redraw();
+  },
+
+  get guided() { return this.tier === 'Guided'; },
+
+  redraw() {
+    if (!this.view) return;
+    this.view.draw({
+      showZone: this.guided && this.step !== 'intro',
+      oldSites: this.guided && this.step !== 'intro' ? this.oldSites : null,
+      sensor: this.sensor,
+      tool: this.held,
+      guidedOutline: this.guided && this.step === 'place',
+    });
+    drawCompass($('compass'), this.view.phi);
+    $('toolWipe').classList.toggle('held', this.held === 'wipe');
+    $('toolApp').classList.toggle('held', this.held === 'applicator');
+  },
+
+  counter() {
+    const n = { clean: 1, pickup: 2, place: 3, remove: 4 }[this.step];
+    if (this.step === 'intro') return 'INTRO';
+    if (this.step === 'result') return 'RESULT';
+    return `APPLY ${n} OF 4 &nbsp;(${TIERS[this.tier].toUpperCase()})`;
+  },
+
+  enter(step) {
+    this.step = step;
+    this.wasGood = false;
+    const progress = { intro: 0, clean: 4 / 9, pickup: 5 / 9, place: 6 / 9, remove: 8 / 9, result: 1 }[step];
+    const counter = this.counter();
+    const guided = this.guided;
+    $('toolWipe').style.visibility = step === 'clean' ? 'visible' : 'hidden';
+    $('toolApp').style.visibility = step === 'pickup' || step === 'place' ? 'visible' : 'hidden';
+    switch (step) {
+      case 'intro':
+        Panel.show({ counter, progress, title: 'Before you eat: put on your CGM', color: COLORS.gold,
+          body: 'A CGM reads your glucose <b>every 5 minutes</b>, day and night.<br><br>Put one on <b>your left arm</b>, then see how lunch changes your glucose.',
+          controls: 'Enter: start', buttons: [{ label: 'START', kind: 'primary', primary: true, onClick: () => this.startAttempt() }] });
+        break;
+      case 'clean':
+        Panel.show({ counter, progress, title: 'Clean the site',
+          body: 'Pick up the <b>alcohol wipe</b>, then rub it on the back of the upper arm' + (guided ? ' (green area)' : '') + '.',
+          controls: 'Click: pick up &nbsp;&nbsp; Drag on the arm: rub &nbsp;&nbsp; ◀ ▶: turn' });
+        break;
+      case 'pickup':
+        Panel.show({ counter, progress, title: 'Pick up the applicator',
+          body: 'Let the skin dry.<br><br>Click the <b>applicator</b> on the tray.',
+          controls: 'Click: pick up &nbsp;&nbsp; ◀ ▶: turn' });
+        break;
+      case 'place':
+        Panel.show({ counter, progress, title: 'Place and click',
+          body: 'Press it <b>flat on the back of your arm</b>' + (guided ? ', in the green area' : '') + ': turn the arm so that spot <b>faces you</b>, then click.' +
+            (this.tier === 'HapticsOnly' ? '<br><small>The arm shakes when you are on the wrong spot.</small>' : '') +
+            (this.tier === 'NoHelp' ? '<br><small>No help this time.</small>' : ''),
+          controls: 'Click the arm: click it in &nbsp;&nbsp; Esc: put it down &nbsp;&nbsp; ◀ ▶: turn' });
+        break;
+      case 'remove':
+        Panel.show({ counter, progress, title: 'Pull away',
+          body: 'Pull the applicator <b>straight off</b>. The sensor stays on.',
+          controls: 'Move the mouse away from the arm',
+          buttons: [{ label: 'PULL AWAY', kind: 'primary', primary: true, onClick: () => this.finishApplication() }] });
+        break;
+    }
+    this.redraw();
+  },
+
+  startAttempt() {
+    this.attempts++;
+    this.sensor = null; this.held = null; this.press = null; this.cleanTime = 0;
+    this.attemptStart = performance.now();
+    $('tiers').classList.add('hidden');
+    this.enter('clean');
+  },
+
+  retry(tier) {
+    if (this.step !== 'result') return;
+    this.tier = tier;
+    this.startAttempt();
+    Panel.feedback(`New attempt: ${TIERS[tier]}.`);
+  },
+
+  pickUp(tool) {
+    if (this.held) return;
+    if (tool === 'wipe' && this.step === 'clean') this.held = 'wipe';
+    else if (tool === 'applicator' && (this.step === 'pickup' || this.step === 'place')) { this.held = 'applicator'; this.enter('place'); }
+    this.redraw();
+  },
+
+  drop() {
+    if (!this.held) return;
+    const tool = this.held; this.held = null;
+    if (tool === 'applicator' && this.step === 'place') { this.enter('pickup'); Panel.feedback('Dropped. Click the applicator to pick it up again.'); }
+    this.redraw();
+  },
+
+  buzz(strength) {
+    if (this.tier === 'NoHelp' || performance.now() < this.nextBuzz) return;
+    const box = $('armWrap'); const cls = strength > 0.3 ? 'buzz-strong' : 'buzz';
+    box.classList.remove('buzz', 'buzz-strong'); void box.offsetWidth; box.classList.add(cls);
+    this.nextBuzz = performance.now() + 150;
+  },
+
+  onMove(e) {
+    const p = this.view.canvasPoint(e);
+    const prev = this.view.hover;
+    this.view.hover = p;
+    if (this.step === 'clean' && this.held === 'wipe' && this.rubbing) this.rub(p, prev);
+    if (this.step === 'place' && this.held === 'applicator') this.updatePlace(p);
+    if (this.step === 'remove' && this.pressXY && Math.hypot(p.x - this.pressXY.x, p.y - this.pressXY.y) > 70) this.finishApplication();
+    this.redraw();
+  },
+
+  onDown(e) {
+    const p = this.view.canvasPoint(e);
+    this.view.hover = p;
+    if (this.step === 'clean' && this.held === 'wipe') { this.rubbing = true; this.lastMove = performance.now(); }
+    else if (this.step === 'place' && this.held === 'applicator') this.pressDown(p);
+  },
+
+  rub(p, prev) {
+    const now = performance.now(), dt = Math.min(0.1, (now - (this.lastMove || now)) / 1000);
+    this.lastMove = now;
+    const loc = this.view.locate(p.x, p.y);
+    if (!loc || !prev) return;
+    if (!loc.inZone) {
+      this.buzz(0.35);
+      if (this.guided) Panel.feedback('Clean the back of the upper arm.');
+      return;
+    }
+    const speed = Math.hypot(p.x - prev.x, p.y - prev.y) / Math.max(dt, 1e-3);
+    if (speed > 40) this.cleanTime += dt;
+    if (this.cleanTime >= CLEAN_SECONDS) {
+      this.held = null; this.rubbing = false;
+      $('toolWipe').style.visibility = 'hidden';
+      this.enter('pickup');
+      Panel.feedback('Site cleaned.', 'success');
+    } else if (this.tier !== 'NoHelp') {
+      Panel.feedback(`Cleaning... ${Math.round(100 * this.cleanTime / CLEAN_SECONDS)}%`, 'info', 2);
+    }
+  },
+
+  updatePlace(p) {
+    const loc = this.view.locate(p.x, p.y);
+    if (!loc) { this.wasGood = false; return; }
+    const good = loc.inZone && loc.flat;
+    if (this.tier !== 'NoHelp') {
+      if (!loc.inZone) this.buzz(0.5); else if (!loc.flat) this.buzz(0.15);
+    }
+    if (this.guided) {
+      const where = loc.inZone ? '<span style="color:#7f7">in the zone</span>' : '<span style="color:#f77">outside the zone</span>';
+      const flat = loc.flat ? `<span style="color:#7f7">flat (${Math.round(loc.tilt)}°)</span>` : `<span style="color:#f77">tilted ${Math.round(loc.tilt)}°, keep it under ${MAX_TILT}</span>`;
+      Panel.feedback(`${where}, ${flat}`, good ? 'success' : 'info', 2);
+    }
+    this.wasGood = good;
+  },
+
+  pressDown(p) {
+    const loc = this.view.locate(p.x, p.y);
+    if (!loc) { Panel.feedback('Not touching your arm yet.', 'error'); return; }
+    this.press = loc; this.pressXY = p;
+    this.enter('remove');
+    Panel.feedback('Click! The sensor is in.', 'success');
+  },
+
+  finishApplication() {
+    if (this.step !== 'remove') return;
+    this.held = null;
+    this.sensor = { t: this.press.t, angle: this.press.angle };
+    this.showResult();
+  },
+
+  showResult() {
+    const p = this.press, site = { t: p.t, angle: p.angle };
+    let nearest = Infinity;
+    for (const old of this.oldSites) nearest = Math.min(nearest, skinDistance(site, old));
+    const newSite = nearest >= MIN_SITE_SPACING;
+    Sites.add(site); this.oldSites = Sites.load();
+    const passed = (p.inZone ? 1 : 0) + (p.flat ? 1 : 0) + (newSite ? 1 : 0);
+    const check = (ok, label, why) => `<div><span class="${ok ? 'pass' : 'miss'}">${ok ? 'PASS' : 'MISS'}</span>&nbsp;&nbsp;${label}${!ok && why ? `<small>${why}</small>` : ''}</div>`;
+    const where = p.t < ZONE.tMin ? 'Too close to the shoulder.' : p.t > ZONE.tMax ? 'Too close to the elbow.' :
+      p.angle > 0 ? 'Too far round to the outside of the arm.' : 'Too far round toward the inside of the arm.';
+    const body = `<div class="checks">${check(p.inZone, 'Back of the upper arm', where)}` +
+      check(p.flat, `Flat (${Math.round(p.tilt)}° tilt)`, 'Tilting can bend the filament.') +
+      check(newSite, 'New spot', `${(nearest * 100).toFixed(1)} cm from an old site. Keep 2.5 cm apart.`) +
+      `</div><br>Warm-up skipped for today: your CGM is <b>reading now</b>. Watch it at lunch.`;
+    Log.row('cgm_attempt', { item: 'cgm', duration: (performance.now() - this.attemptStart) / 1000, t: p.t, angle: p.angle,
+      inZone: p.inZone, flat: p.flat, tilt: p.tilt, newSpot: newSite, tier: TIERS[this.tier], attempt: this.attempts });
+    this.step = 'result';
+    $('toolWipe').style.visibility = 'hidden'; $('toolApp').style.visibility = 'hidden';
+    $('tiers').classList.remove('hidden');
+    Panel.show({ counter: `RESULT &nbsp;(${TIERS[this.tier].toUpperCase()})`, progress: 1,
+      title: passed === 3 ? 'CGM applied!' : `Applied: ${passed} of 3 checks`, color: passed === 3 ? '#73f28c' : COLORS.gold,
+      body, controls: 'Enter: go eat lunch &nbsp;&nbsp; Retry: a TRY AGAIN button',
+      buttons: [{ label: 'GO EAT LUNCH', kind: 'primary', primary: true, onClick: () => this.toLunch() }] });
+    this.redraw();
+  },
+
+  toLunch() {
+    document.removeEventListener('keydown', this.keyHandler);
+    Lunch.begin();
+  },
+};
+
+function svgWipe() {
+  return `<svg viewBox="0 0 60 60" aria-hidden="true"><rect x="8" y="8" width="44" height="44" rx="6" fill="#f4f7ff" stroke="#9aa8b8" stroke-width="2"/>
+    <path d="M14 20h32M14 30h32M14 40h22" stroke="#d6dde8" stroke-width="2"/></svg>`;
+}
+function svgApplicator() {
+  return `<svg viewBox="0 0 60 60" aria-hidden="true"><ellipse cx="30" cy="48" rx="22" ry="7" fill="#d8d8d2"/>
+    <rect x="8" y="14" width="44" height="34" fill="#ecece6"/><ellipse cx="30" cy="14" rx="22" ry="7" fill="#fafaf6" stroke="#cfcfc8"/>
+    <rect x="8" y="28" width="44" height="6" fill="#f2bf26"/></svg>`;
+}
+
+// =====================================================================================================================
+//   PART 2: Lunch (LunchQuizManager)
+// =====================================================================================================================
+const GUESS = [
+  { food: 'rice', card: 'Steamed rice', perCup: 45, servings: RICE_SERVINGS, kind: 'rice' },
+  { food: 'penne', card: 'Penne', perCup: 33, servings: PASTA_SERVINGS, kind: 'penne' },
+];
+const ITEMS = {
+  sandwich: { name: 'Sandwich slice', card: 'Sandwich bread', detail: 'thin slice', carbs: 14, w: 11, h: 11.5 },
+  thick: { name: 'Thick slice', card: 'Thick-cut bread', detail: 'thick slice', carbs: 22, w: 12, h: 12.5 },
+  bagel: { name: 'Bagel', card: 'Bagel', detail: 'whole', carbs: 50, w: 10.2, h: 10.2 },
+  banana: { name: 'Banana', card: 'Banana', detail: 'medium', carbs: 27, w: 18, h: 6 },
+  apple: { name: 'Apple', card: 'Apple', detail: 'medium', carbs: 25, w: 7.5, h: 7.5 },
+  orange: { name: 'Orange', card: 'Orange', detail: 'medium', carbs: 15, w: 6.8, h: 6.8 },
+  watermelon: { name: 'Watermelon wedge', card: 'Watermelon', detail: '1 wedge', carbs: 13, w: 13.4, h: 12.4 },
+};
+const BUILD = [
+  { food: 'bread', items: ['sandwich', 'thick', 'bagel'] },
+  { food: 'fruit', items: ['banana', 'apple', 'orange', 'watermelon'] },
+];
+const PX_PER_CM = 9;
+const INTRO = [
+  { title: 'Lunch with type 1 diabetes', body: 'Before eating, you count the carbs and take insulin to match.<br><br>No labels here. Judge by eye.', visual: 'lunch' },
+  { title: 'Why the count matters', body: '<b>Too low:</b> glucose goes high.<br><b>Too high:</b> it can drop low.', visual: 'count' },
+  { title: 'Part 1: Guess', body: 'Look at each dish, then dial in your carb guess.', visual: 'guess-intro' },
+  { title: 'Part 2: Build', body: 'Fill a plate until it holds the carb target.<br><br>Take a piece and another appears.', visual: 'build-intro' },
+  { title: 'Controls', body: '', visual: 'controls' },
+];
+
+const Lunch = {
+  phase: 'intro', page: 0, round: 0, guess: 0, targets: [], results: [], baseline: 110, roundStart: 0, chosen: [],
+  graph: null, plate: [],
+
+  get rounds() { return GUESS.length + BUILD.length; },
+
+  begin() {
+    this.baseline = Math.round(START_GLUCOSE[0] + Math.random() * (START_GLUCOSE[1] - START_GLUCOSE[0]));
+    setWrist(this.baseline);
+    this.newPlan();
+    Log.row('lunch_start', { notes: `start_glucose=${this.baseline}` });
+    this.showPage(0);
+  },
+
+  newPlan() {
+    this.chosen = GUESS.map((g) => {
+      const cups = pick(g.servings);
+      return { cups, amountText: cupsText(cups), actual: Math.floor(cups * g.perCup + 0.5) };
+    });
+    this.targets = BUILD.map(() => 5 * randInt(MIN_TARGET / 5, MAX_TARGET / 5));
+    this.results = new Array(this.rounds).fill(null);
+    const plan = GUESS.map((g, i) => `${g.food}=${this.chosen[i].amountText} (${this.chosen[i].actual} g);`).join('') +
+      BUILD.map((b, i) => `${b.food}_target=${this.targets[i]};`).join('');
+    Log.row('lunch_plan', { notes: plan });
+  },
+
+  dots(page) { return '<span class="dots">' + INTRO.map((_, i) => `<span class="${i === page ? 'on' : ''}">●</span>`).join('') + '</span>'; },
+
+  showPage(page) {
+    this.phase = 'intro'; this.page = page;
+    const p = INTRO[page];
+    let body = p.body;
+    if (page === 0) body = `Your CGM reads <b>${this.baseline} mg/dL</b> now. Watch it change after each meal.<br><br>` + body;
+    const last = page === INTRO.length - 1;
+    const buttons = [];
+    if (page > 0) buttons.push({ label: 'BACK', onClick: () => this.showPage(page - 1) });
+    buttons.push({ label: last ? 'START' : 'NEXT', kind: 'primary', primary: true, onClick: () => last ? this.startRound(0) : this.showPage(page + 1) });
+    Panel.show({ counter: this.dots(page), title: p.title, color: COLORS.gold, body, buttons });
+    $('stage').innerHTML = `<div class="picture">${introVisual(p.visual)}</div>`;
+  },
+
+  roundCounter(r) { return `${r + 1} / ${this.rounds}`; },
+
+  startRound(round) {
+    this.round = round; this.roundStart = performance.now();
+    setWrist(this.baseline);
+    if (round < GUESS.length) {
+      this.phase = 'guess';
+      const g = GUESS[round], c = this.chosen[round];
+      this.guess = 0;
+      renderGuessStage(g, c, false);
+      const extra = document.createElement('div');
+      extra.className = 'estimate';
+      extra.innerHTML = `<div class="cap">your estimate</div><div class="value" id="guessValue"></div><div class="adjust">` +
+        ADJUST.map((a) => `<button class="btn small" type="button" data-a="${a}">${a > 0 ? '+' : '−'}${Math.abs(a)}</button>`).join('') + '</div>';
+      Panel.show({ counter: this.roundCounter(round), title: `Guess ${round + 1} of ${GUESS.length}: ${capital(g.food)}`, color: COLORS.gold,
+        body: 'How many grams of carbs?', extra,
+        buttons: [{ label: 'LOCK IN', kind: 'primary', primary: true, onClick: () => this.lockGuess() }] });
+      for (const b of extra.querySelectorAll('button')) b.onclick = () => this.adjust(Number(b.dataset.a));
+      this.updateGuess();
+    } else {
+      this.phase = 'build';
+      const i = round - GUESS.length, b = BUILD[i];
+      this.plate = [];
+      renderBuildStage(b, this.targets[i]);
+      const extra = document.createElement('div');
+      extra.className = 'estimate';
+      extra.innerHTML = `<div class="cap">carb target</div><div class="value" style="color:${COLORS.gold}">${this.targets[i]}<small> g</small></div><div class="cap">on your plate</div>`;
+      Panel.show({ counter: this.roundCounter(round), title: `Build a plate: ${capital(b.food)}`, color: COLORS.gold,
+        body: `Fill the plate to <b>${this.targets[i]} g</b> of carbs, then click <b>DONE</b>.`, extra,
+        controls: 'Drag food onto the plate &nbsp;&nbsp; Drag it off to remove',
+        buttons: [{ label: 'DONE', kind: 'primary', primary: true, onClick: () => this.done() }] });
+    }
+  },
+
+  adjust(d) { if (this.phase !== 'guess') return; this.guess = clamp(this.guess + d, 0, 300); this.updateGuess(); },
+  updateGuess() { const v = $('guessValue'); if (v) v.innerHTML = `${this.guess}<small> g</small>`; },
+
+  restart(round) {
+    if (this.phase === 'intro' || round > this.round) return;
+    Log.row('restart', { notes: round < GUESS.length ? GUESS[round].food : BUILD[round - GUESS.length].food });
+    this.results[round] = null;
+    this.startRound(round);
+  },
+
+  lockGuess() {
+    if (this.phase !== 'guess') return;
+    const g = GUESS[this.round], c = this.chosen[this.round];
+    this.results[this.round] = { food: g.food, counted: this.guess, ate: c.actual };
+    this.phase = 'guessResult';
+    const miss = this.guess - c.actual;
+    const cups = c.amountText.replace(' cups', '').replace(' cup', '');
+    Log.row('guess', { item: g.food, served: c.amountText, actual: c.actual, answer: this.guess, duration: (performance.now() - this.roundStart) / 1000 });
+    renderGuessStage(g, c, true);
+    this.showResult(header(miss), `<b>${g.perCup} g per cup</b> × ${cups} = <b>${c.actual} g</b><br>${effect(this.guess, c.actual)}`,
+      simulate(c.actual, this.guess, 4, this.baseline), miss, 'Your guess', this.guess, 'Actual', c.actual);
+  },
+
+  done() {
+    if (this.phase !== 'build') return;
+    const i = this.round - GUESS.length, b = BUILD[i], target = this.targets[i];
+    const items = plateItems();
+    const carbs = items.reduce((s, it) => s + ITEMS[it.dataset.key].carbs, 0);
+    for (const it of items) {
+      const tag = document.createElement('div'); tag.className = 'carb-tag'; tag.textContent = `${ITEMS[it.dataset.key].carbs} g`; it.appendChild(tag);
+      it.style.pointerEvents = 'none';
+    }
+    document.querySelectorAll('.supply .item').forEach((el) => { el.style.pointerEvents = 'none'; el.style.opacity = '.5'; });
+    Log.row('build', { item: b.food, served: `target ${target} g`, actual: carbs, answer: target, duration: (performance.now() - this.roundStart) / 1000,
+      notes: items.map((it) => ITEMS[it.dataset.key].name).join('+') });
+    this.results[this.round] = { food: b.food, counted: target, ate: carbs };
+    this.phase = 'buildResult';
+    const miss = target - carbs;
+    const body = (carbs <= 0 ? 'Your plate was empty. ' : '') + lesson(b, target) + '<br>' + effect(target, carbs);
+    this.showResult(`Your plate: ${carbs} g`, body, simulate(carbs, target, 4, this.baseline), miss, 'Target', target, 'Your plate', carbs);
+  },
+
+  showResult(title, body, readings, miss, countedName, counted, ateName, ate) {
+    let next = this.round + 1;
+    while (next < this.rounds && this.results[next]) next++;
+    const more = next < this.rounds;
+    const extra = document.createElement('div');
+    const scale = Math.max(counted, ate, 1);
+    extra.innerHTML = `<div class="bars">
+        <div class="label">${countedName}</div><div class="bar-wrap"><div class="bar" data-w="${counted / scale}" style="background:${countColor(counted, ate)}"></div><span class="bar-val">${counted} g</span></div>
+        <div class="chip" style="grid-row: span 2">glucose<br>${chip(counted, ate)}</div>
+        <div class="label">${ateName}</div><div class="bar-wrap"><div class="bar" data-w="${ate / scale}" style="background:${COLORS.ate}"></div><span class="bar-val">${ate} g</span></div>
+      </div>
+      <div class="graph-head" style="margin-top:12px"><span class="v" id="gValue">--</span><span class="c" id="gCaption"></span></div>
+      <canvas id="graph" width="760" height="260"></canvas>
+      <div class="legend">CGM: 4 hours after eating. Lines: 70 and 180 mg/dL.</div>`;
+    Panel.show({ counter: this.roundCounter(this.round) + '&nbsp;&nbsp; CGM: 4 hours after eating', title, color: COLORS.gold, body, extra,
+      buttons: [{ label: 'REPLAY', onClick: () => this.graph.play() },
+        { label: more ? 'NEXT' : 'RESULTS', kind: 'primary', primary: true, onClick: () => more ? this.startRound(next) : this.showSummary() }] });
+    growBars(extra);
+    this.graph = new CgmGraph($('graph'), readings, $('gValue'), $('gCaption'));
+    this.graph.play();
+    beep(Math.abs(miss) <= CLOSE_GRAMS);
+  },
+
+  showSummary() {
+    this.phase = 'summary';
+    let total = 0, done = 0, low = 0, high = 0, scale = 1;
+    for (const r of this.results) {
+      if (!r) continue;
+      done++; const miss = r.counted - r.ate; total += Math.abs(miss);
+      if (miss < -CLOSE_GRAMS) low++; else if (miss > CLOSE_GRAMS) high++;
+      scale = Math.max(scale, r.counted, r.ate);
+    }
+    const avg = done > 0 ? total / done : 0;
+    Log.row('summary', { notes: `mean_abs_error_g=${avg.toFixed(1)};rounds=${done}` });
+    let body = `Average miss: <b>${Math.round(avg)} g</b>`;
+    if (low > 0) body += `&nbsp;&nbsp; Low ${low}x (↑)`;
+    if (high > 0) body += `&nbsp;&nbsp; High ${high}x (↓)`;
+    const stars = avg <= CLOSE_GRAMS ? 3 : avg <= 2 * CLOSE_GRAMS ? 2 : 1;
+    const extra = document.createElement('div');
+    let rows = '';
+    this.results.forEach((r, i) => {
+      const name = capital(r ? r.food : i < GUESS.length ? GUESS[i].food : BUILD[i - GUESS.length].food);
+      const c = r ? r.counted : 0, a = r ? r.ate : 0;
+      rows += `<div class="label">${name}</div><div><div class="bar-wrap"><div class="bar" data-w="${c / scale}" style="background:${r ? countColor(c, a) : COLORS.ate}"></div><span class="bar-val">${c} g</span></div>
+        <div class="bar-wrap" style="margin-top:4px"><div class="bar" data-w="${a / scale}" style="background:${COLORS.ate}"></div><span class="bar-val">${a} g</span></div></div>
+        <div class="chip">${r ? chip(c, a) : ''}</div>`;
+    });
+    extra.innerHTML = `<div class="stars">${'<span style="color:#ffd84a">★</span>'.repeat(stars)}${'<span style="color:#4a5566">★</span>'.repeat(3 - stars)}</div>
+      <div class="bars">${rows}</div><div class="legend" style="margin-top:8px">Top bar: counted &nbsp;&nbsp; Bottom bar: eaten</div>`;
+    Panel.show({ counter: '', title: 'Lunch results', color: COLORS.gold, body, extra,
+      buttons: [{ label: 'PLAY AGAIN', kind: 'primary', primary: true, onClick: () => this.playAgain() },
+        { label: 'SAVE LOG', kind: 'blue', onClick: () => { Log.row('log_saved'); Log.download(); } }] });
+    growBars(extra);
+    $('stage').innerHTML = `<div class="picture"><div class="big">Lunch done</div><div>Thanks! Please tell the researcher you have finished.</div></div>`;
+    beep(true);
+  },
+
+  playAgain() {
+    Log.row('play_again');
+    this.newPlan();
+    this.showPage(0);
+  },
+};
+
+// ---------------------------------------------------------------- text helpers (same wording as the VR tablet)
+function header(miss) { return Math.abs(miss) <= CLOSE_GRAMS ? 'Close estimate' : miss < 0 ? 'Counted too low' : 'Counted too high'; }
+function effect(counted, ate) {
+  const miss = counted - ate;
+  if (Math.abs(miss) <= CLOSE_GRAMS) return 'Close: glucose stays near range.';
+  return miss < 0 ? 'Too low: glucose runs high.' : 'Too high: glucose can drop low.';
+}
+function countColor(counted, ate) { const m = counted - ate; return Math.abs(m) <= CLOSE_GRAMS ? COLORS.inRange : m < 0 ? COLORS.high : COLORS.low; }
+function chip(counted, ate) {
+  const m = counted - ate;
+  if (Math.abs(m) <= CLOSE_GRAMS) return `<span style="color:${COLORS.inRange}">✓ IN RANGE</span>`;
+  return m < 0 ? `<span style="color:${COLORS.high}">↑ HIGH</span>` : `<span style="color:${COLORS.low}">↓ LOW</span>`;
+}
+function lesson(b, target) {
+  const kinds = b.items.map((k) => ITEMS[k]).sort((a, c) => a.carbs - c.carbs);
+  const parts = [];
+  for (const it of kinds) {
+    const halves = Math.round(target / it.carbs * 2);
+    if (halves < 1) continue;
+    const whole = Math.floor(halves / 2), half = halves % 2 === 1;
+    const amount = whole === 0 ? '1/2' : half ? `${whole} 1/2` : `${whole}`;
+    let name = it.name.toLowerCase();
+    if (halves > 2 && !name.endsWith('s')) name += 's';
+    parts.push(`${amount} ${name}`);
+  }
+  if (!parts.length) return '';
+  if (parts.length > 1) parts[parts.length - 1] = 'or ' + parts[parts.length - 1];
+  return `${target} g is about ${parts.join(', ')}.`;
+}
+function growBars(root) {
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    for (const b of root.querySelectorAll('.bar')) b.style.width = `${Math.max(1, Number(b.dataset.w) * 150)}px`;
+  }));
+}
+let audioCtx = null;
+function beep(good) {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.frequency.value = good ? 880 : 300; g.gain.value = 0.05;
+    o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + 0.18);
+  } catch (e) { /* no audio */ }
+}
+
+// ---------------------------------------------------------------- CGM graph (CgmGraph + InfoTablet playback)
+class CgmGraph {
+  constructor(canvas, readings, valueEl, captionEl) {
+    this.c = canvas; this.r = readings; this.v = valueEl; this.cap = captionEl; this.raf = 0;
+  }
+  play() {
+    cancelAnimationFrame(this.raf);
+    const t0 = performance.now(), seconds = 6;
+    const step = (now) => {
+      const f = clamp((now - t0) / (seconds * 1000), 0, 1);
+      this.plot(Math.max(1, Math.ceil(f * this.r.length)));
+      if (f < 1 && document.body.contains(this.c)) this.raf = requestAnimationFrame(step);
+    };
+    this.raf = requestAnimationFrame(step);
+  }
+  plot(count) {
+    const ctx = this.c.getContext('2d'), W = this.c.width, H = this.c.height, pad = 34, min = 40, max = 350;
+    const X = (i) => pad + (W - pad - 10) * (i * 5) / 240, Y = (mg) => H - 22 - (H - 34) * (clamp(mg, min, max) - min) / (max - min);
+    ctx.clearRect(0, 0, W, H);
+    ctx.font = '13px "Atkinson Hyperlegible", sans-serif'; ctx.fillStyle = '#7f8ea3'; ctx.textAlign = 'right';
+    for (const [mg, col] of [[70, COLORS.low], [180, COLORS.high]]) {
+      ctx.strokeStyle = col + 'b3'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(pad, Y(mg)); ctx.lineTo(W - 10, Y(mg)); ctx.stroke();
+      ctx.fillText(String(mg), pad - 4, Y(mg) + 4);
+    }
+    ctx.textAlign = 'center'; for (let h = 0; h <= 4; h++) ctx.fillText(h === 4 ? '4 h' : `${h}`, X(h * 12), H - 4);
+    ctx.strokeStyle = '#ffffff99'; ctx.lineWidth = 2; ctx.beginPath();
+    for (let i = 0; i < count; i++) { const x = X(i), y = Y(this.r[i]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+    ctx.stroke();
+    for (let i = 0; i < count; i++) { ctx.fillStyle = glucoseColor(this.r[i]); ctx.fillRect(X(i) - 3, Y(this.r[i]) - 3, 6, 6); }
+    const v = this.r[count - 1];
+    let trend = '';
+    if (count >= 4) {
+      const slope = (v - this.r[count - 4]) / 15;
+      trend = slope > 2 ? '  ^^' : slope > 1 ? '  ^' : slope < -2 ? '  vv' : slope < -1 ? '  v' : '  ->';
+    }
+    if (this.v) this.v.innerHTML = `<span style="color:${glucoseColor(v)}">${v <= 40 ? 'LOW' : Math.round(v)}</span> <small style="font-size:13px;color:#9eb3cc">mg/dL${trend}</small>`;
+    if (this.cap) this.cap.textContent = `${((count - 1) * 5 / 60).toFixed(1)} h after lunch`;
+    setWrist(v, trend); // the learner's own CGM shows the same reading
+  }
+}
+
+// ---------------------------------------------------------------- food drawings
+/** Seeded random so a dish looks the same every time it is drawn. */
+function seeded(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
+
+const BOWLS = {
+  rice: { R: 6.5, rim: 6.0, outer: 7.4, foot: 3.6, floor: (r) => 1.2 + 4.8 * (r / 6.5) ** 2, repose: 42, band: '#3353ad' },
+  penne: { R: 10.5, rim: 4.9, outer: 11.2, foot: 5.5, floor: (r) => 0.8 + 4 * Math.pow(clamp((r - 5) / 5.5, 0, 1), 1.6), repose: 28, band: null },
+};
+/** Fill level (cm above the table) for a volume in mL, or a mound above the rim. */
+function fillLevel(bowl, ml) {
+  const vol = (z) => { let v = 0; const n = 200; for (let i = 0; i < n; i++) { const r = (i + 0.5) / n * bowl.R; v += 2 * Math.PI * r * Math.max(0, z - bowl.floor(r)) * bowl.R / n; } return v; };
+  const cap = vol(bowl.rim);
+  if (ml <= cap) {
+    let lo = bowl.floor(0), hi = bowl.rim;
+    for (let k = 0; k < 40; k++) { const m = (lo + hi) / 2; vol(m) < ml ? lo = m : hi = m; }
+    const z = (lo + hi) / 2;
+    let rs = 0; for (let i = 0; i <= 200; i++) { const r = i / 200 * bowl.R; if (bowl.floor(r) <= z) rs = r; }
+    return { z, r: rs, mound: 0 };
+  }
+  const H = Math.min(3 * (ml - cap) / (Math.PI * bowl.R ** 2), Math.tan(rad(bowl.repose)) * bowl.R);
+  return { z: bowl.rim, r: bowl.R, mound: H };
+}
+
+function drawBowl(canvas, kind, cups, opts = {}) {
+  const ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height;
+  const bowl = BOWLS[kind], s = opts.scale || 14, el = rad(32);
+  const cx = opts.cx || W * 0.5, base = opts.base || H * 0.64;
+  const P = (r, th, z) => [cx + r * Math.cos(th) * s, base - z * s * Math.cos(el) + r * Math.sin(th) * s * Math.sin(el)];
+  ctx.clearRect(0, 0, W, H);
+  // counter top, seen at an angle (its back edge is well behind the bowl)
+  ctx.fillStyle = '#e8e2d8'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#cfc6b6'; ctx.fillRect(0, base - 170, W, H);
+  ctx.fillStyle = '#bdb3a2'; ctx.fillRect(0, base - 172, W, 3);
+  // shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.15)'; ctx.beginPath(); ctx.ellipse(cx + 6, base + 4, bowl.outer * s * 1.02, bowl.outer * s * Math.sin(el) * 1.02, 0, 0, Math.PI * 2); ctx.fill();
+  const fill = fillLevel(bowl, cups * CUP_ML);
+  const rimY = base - bowl.rim * s * Math.cos(el), rx = bowl.outer * s, ry = bowl.outer * s * Math.sin(el);
+  // inside of the bowl (back half visible through the opening)
+  ctx.fillStyle = '#e6e2da'; ctx.beginPath(); ctx.ellipse(cx, rimY, bowl.R * s, bowl.R * s * Math.sin(el), 0, 0, Math.PI * 2); ctx.fill();
+  // food
+  const rnd = seeded(kind === 'rice' ? 17 + cups * 8 : 5 + cups * 8);
+  ctx.save();
+  const fy = base - fill.z * s * Math.cos(el), frx = fill.r * s, fry = fill.r * s * Math.sin(el), moundH = fill.mound * s * Math.cos(el);
+  ctx.beginPath();
+  ctx.ellipse(cx, fy, frx, fry, 0, 0, Math.PI);           // front half of the surface edge
+  if (moundH > 0) ctx.quadraticCurveTo(cx - frx, fy - moundH * 1.15, cx, fy - moundH - fry * 0.3), ctx.quadraticCurveTo(cx + frx, fy - moundH * 1.15, cx + frx, fy);
+  else ctx.ellipse(cx, fy, frx, fry, 0, Math.PI, Math.PI * 2);
+  ctx.closePath();
+  ctx.fillStyle = kind === 'rice' ? '#f4f0e6' : '#f0c877'; ctx.fill();
+  ctx.clip();
+  // Grains and tubes at real size (rice ~6.5 x 2.2 mm, penne ~34 x 9.5 mm), so the dish can be judged against the fork.
+  const n = kind === 'rice' ? 1400 : 150, top = fy - moundH - fry, bottom = fy + fry;
+  for (let i = 0; i < n; i++) {
+    const x = cx - frx + rnd() * 2 * frx, y = top + rnd() * (bottom - top);
+    if (kind === 'rice') {
+      ctx.fillStyle = rnd() < 0.5 ? '#fffdf7' : '#e3dccd';
+      ctx.beginPath(); ctx.ellipse(x, y, 0.32 * s, 0.11 * s, rnd() * Math.PI, 0, Math.PI * 2); ctx.fill();
+    } else {
+      const a = rnd() * Math.PI, len = 3.4 * s, w = 0.95 * s;
+      ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+      ctx.fillStyle = rnd() < 0.5 ? '#f3cf86' : '#e2b261'; ctx.strokeStyle = '#c99a46'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(-len / 2, -w / 2); ctx.lineTo(len / 2 - w * 0.3, -w / 2); ctx.lineTo(len / 2, w / 2); ctx.lineTo(-len / 2 + w * 0.3, w / 2); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#b8873a'; ctx.beginPath(); ctx.ellipse(len / 2 - w * 0.15, 0, w * 0.18, w * 0.42, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+  // bowl body (front), drawn over the food's lower edge
+  const footY = base, fx = bowl.foot * s, fyy = bowl.foot * s * Math.sin(el);
+  ctx.beginPath();
+  ctx.moveTo(cx - rx, rimY);
+  ctx.bezierCurveTo(cx - rx, rimY + (footY - rimY) * 0.8, cx - fx * 1.3, footY - fyy, cx - fx, footY);
+  ctx.ellipse(cx, footY, fx, fyy, 0, Math.PI, 0, true);
+  ctx.bezierCurveTo(cx + fx * 1.3, footY - fyy, cx + rx, rimY + (footY - rimY) * 0.8, cx + rx, rimY);
+  ctx.ellipse(cx, rimY, rx, ry, 0, 0, Math.PI, false);
+  ctx.closePath();
+  const grad = ctx.createLinearGradient(cx - rx, 0, cx + rx, 0);
+  grad.addColorStop(0, '#d9d6cf'); grad.addColorStop(0.35, '#fbfaf7'); grad.addColorStop(1, '#cfccc4');
+  ctx.fillStyle = grad; ctx.fill();
+  if (bowl.band) { ctx.strokeStyle = bowl.band; ctx.lineWidth = 0.5 * s; ctx.beginPath(); ctx.ellipse(cx, rimY + 1.1 * s, rx * 0.985, ry * 0.97, 0, 0.05, Math.PI - 0.05); ctx.stroke(); }
+  ctx.strokeStyle = '#bdb8ae'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(cx, rimY, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+  // Scale reference: a dinner fork (19 cm) lying on the counter in front of the bowl, left to right (not foreshortened).
+  const forkY = base + (bowl.outer + 2.5) * s * Math.sin(el), forkX = cx - 9.5 * s;
+  ctx.save(); ctx.translate(forkX, forkY);
+  ctx.fillStyle = 'rgba(0,0,0,0.12)'; roundRect(ctx, 3, 0.2 * s, 19 * s, 1.0 * s, 0.5 * s); ctx.fill();
+  ctx.fillStyle = '#b8bec6';
+  roundRect(ctx, 0, -0.5 * s, 11.5 * s, 1.0 * s, 0.5 * s); ctx.fill();
+  roundRect(ctx, 11.2 * s, -0.9 * s, 2.2 * s, 1.8 * s, 0.4 * s); ctx.fill();
+  for (let k = 0; k < 4; k++) { roundRect(ctx, 13.2 * s, (-0.85 + k * 0.5) * s, 5.8 * s, 0.25 * s, 0.1 * s); ctx.fill(); }
+  ctx.restore();
+  ctx.fillStyle = '#4a5568'; ctx.font = '14px "Atkinson Hyperlegible", sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText('dinner fork, 19 cm', cx, forkY + 1.6 * s + 10);
+}
+
+function renderGuessStage(g, c, reveal) {
+  $('stage').innerHTML = `<div class="lunch">
+      <div class="station-title">STATION ${GUESS.indexOf(g) + 1} &nbsp;·&nbsp; SERVED DISH</div>
+      <div class="name-card">${g.card}</div>
+      <canvas id="bowl" width="760" height="500"aria-label="A served bowl of ${g.food}"></canvas>
+      <div id="reveal"></div>
+      <button class="btn small blue restart" id="restartBtn" type="button">RESTART</button>
+    </div>`;
+  drawBowl($('bowl'), g.kind, c.cups, { scale: g.kind === 'rice' ? 24 : 18, base: 320 });
+  $('restartBtn').onclick = () => Lunch.restart(GUESS.indexOf(g));
+  if (reveal) {
+    const sizes = []; let left = c.cups;
+    while (left >= 0.875) { sizes.push(1); left -= 1; }
+    if (left >= 0.375) sizes.push(0.5); else if (left >= 0.125) sizes.push(0.25);
+    $('reveal').innerHTML = `<div class="cups">` + sizes.map((sz) => {
+      const name = sz >= 1 ? '1 cup' : sz >= 0.5 ? '1/2 cup' : '1/4 cup';
+      return `<div class="cup">${svgCup(sz, g.kind)}<br>${name}: ${Math.floor(sz * g.perCup + 0.5)} g</div>`;
+    }).join('') + `</div><div class="cups-total" style="text-align:center">${c.amountText} = ${c.actual} g</div>`;
+  }
+}
+
+function svgCup(size, kind) {
+  const w = 40 + 40 * Math.cbrt(size), h = w * 0.55, food = kind === 'rice' ? '#f4f0e6' : '#f0c877';
+  return `<svg width="${w + 40}" height="${h + 30}" viewBox="0 0 ${w + 40} ${h + 30}" aria-hidden="true">
+    <rect x="${w}" y="12" width="36" height="8" rx="4" fill="#9ea6af"/>
+    <path d="M4 12 L${w - 4} 12 L${w - 10} ${h + 22} L10 ${h + 22} Z" fill="#c5cbd2" stroke="#8f98a2" stroke-width="2"/>
+    <ellipse cx="${w / 2}" cy="12" rx="${w / 2 - 4}" ry="8" fill="${food}" stroke="#8f98a2" stroke-width="2"/></svg>`;
+}
+
+// ---------------------------------------------------------------- build stations (drag food onto a plate)
+function itemSvg(key) {
+  const it = ITEMS[key], w = it.w * PX_PER_CM, h = it.h * PX_PER_CM;
+  const v = (inner, vbw, vbh) => `<svg width="${w}" height="${h}" viewBox="0 0 ${vbw} ${vbh}" aria-hidden="true">${inner}</svg>`;
+  switch (key) {
+    case 'sandwich': return v(`<path d="M6 112 L6 36 C6 6 30 4 55 10 C80 4 104 6 104 36 L104 112 Z" fill="#f2dcac" stroke="#b0702f" stroke-width="6"/>`, 110, 115);
+    case 'thick': return v(`<path d="M10 122 L10 40 C10 8 34 6 60 12 C86 6 110 8 110 40 L110 122 Z" fill="#8a5a2a" transform="translate(0,3)"/>
+        <path d="M7 118 L7 38 C7 6 32 4 58 10 C84 4 108 6 108 38 L108 118 Z" fill="#eed3a0" stroke="#a8652a" stroke-width="10"/>`, 120, 125);
+    case 'bagel': return v(`<path fill-rule="evenodd" d="M51 2 a49 49 0 1 0 0.1 0 Z M51 37 a14 14 0 1 1 -0.1 0 Z" fill="#cf8a46" stroke="#9c5d28" stroke-width="3"/>
+        <ellipse cx="34" cy="30" rx="12" ry="6" fill="#e5a96a" opacity=".7"/>`, 102, 102);
+    case 'banana': return v(`<path d="M6 22 C40 56 140 58 176 16 C170 8 166 10 162 16 C128 46 52 46 14 14 Z" fill="#f4d03f" stroke="#b7950b" stroke-width="3"/>
+        <rect x="160" y="6" width="12" height="7" rx="2" fill="#6b4a1e"/>`, 180, 60);
+    case 'apple': return v(`<circle cx="37.5" cy="39" r="34" fill="#c0392b" stroke="#8e2a20" stroke-width="3"/><ellipse cx="26" cy="27" rx="8" ry="5" fill="#ffffff55"/>
+        <rect x="35" y="2" width="4" height="12" rx="2" fill="#6b4a1e"/><ellipse cx="47" cy="9" rx="8" ry="4" fill="#3d8b37"/>`, 75, 75);
+    case 'orange': return v(`<circle cx="34" cy="34" r="31" fill="#f39c12" stroke="#d68910" stroke-width="3"/><ellipse cx="25" cy="23" rx="7" ry="4" fill="#ffffff44"/>
+        <circle cx="34" cy="34" r="2.5" fill="#a0650a"/>`, 68, 68);
+    case 'watermelon': {
+      const a0 = rad(-90 - 27.5), a1 = rad(-90 + 27.5), cx = 67, cy = 128;
+      const arc = (r, col) => `<path d="M${cx} ${cy} L${cx + r * Math.cos(a0)} ${cy + r * Math.sin(a0)} A${r} ${r} 0 0 1 ${cx + r * Math.cos(a1)} ${cy + r * Math.sin(a1)} Z" fill="${col}"/>`;
+      let seeds = ''; const rnd = seeded(9);
+      for (let i = 0; i < 9; i++) { const a = rad(-90 + (rnd() - 0.5) * 40), r = 55 + rnd() * 40; seeds += `<ellipse cx="${cx + r * Math.cos(a)}" cy="${cy + r * Math.sin(a)}" rx="2" ry="3.5" fill="#1a120d"/>`; }
+      return v(arc(134, '#2e6b2f') + arc(127, '#dfe9bd') + arc(120, '#e8414a') + seeds, 134, 130);
+    }
+  }
+  return '';
+}
+
+function renderBuildStage(b, target) {
+  const plateD = 26.7 * PX_PER_CM;
+  $('stage').innerHTML = `<div class="lunch">
+      <div class="station-title">STATION ${GUESS.length + BUILD.indexOf(b) + 1} &nbsp;·&nbsp; BUILD A PLATE</div>
+      <div class="build">
+        <div class="board" style="grid-template-columns: repeat(${b.items.length > 3 ? 2 : 3}, auto)">
+          ${b.items.map((k) => `<div class="supply"><div class="name-card">${ITEMS[k].card}<small>${ITEMS[k].detail}</small></div>
+            <div class="item" data-key="${k}">${itemSvg(k)}</div></div>`).join('')}
+        </div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:8px">
+          <div class="target-chip">target: ${target} g</div>
+          <div class="plate" id="plate" style="width:${plateD}px;height:${plateD}px"></div>
+          <div class="caption">Dinner plate, 27 cm across</div>
+        </div>
+      </div>
+      <button class="btn small blue restart" id="restartBtn" type="button">RESTART</button>
+    </div>`;
+  $('restartBtn').onclick = () => Lunch.restart(GUESS.length + BUILD.indexOf(b));
+  for (const el of document.querySelectorAll('.supply .item')) el.addEventListener('pointerdown', (e) => startDrag(e, el.dataset.key, null));
+}
+
+function plateItems() {
+  const plate = $('plate'); if (!plate) return [];
+  return [...plate.querySelectorAll('.item')];
+}
+
+/** Drag a copy from the supply (existing = null) or move an item already on the plate. Drop off the plate removes it. */
+function startDrag(e, key, existing) {
+  if (Lunch.phase !== 'build') return;
+  e.preventDefault();
+  const ghost = document.createElement('div');
+  ghost.className = 'item dragging'; ghost.innerHTML = itemSvg(key);
+  const it = ITEMS[key], w = it.w * PX_PER_CM, h = it.h * PX_PER_CM;
+  document.body.appendChild(ghost);
+  if (existing) existing.style.visibility = 'hidden';
+  const move = (ev) => { ghost.style.left = `${ev.clientX - w / 2}px`; ghost.style.top = `${ev.clientY - h / 2}px`; };
+  move(e);
+  const up = (ev) => {
+    document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up);
+    ghost.remove();
+    const plate = $('plate'); if (!plate) return;
+    const r = plate.getBoundingClientRect(), pr = r.width / 2;
+    const dx = ev.clientX - (r.left + pr), dy = ev.clientY - (r.top + pr);
+    const onPlate = Math.hypot(dx, dy) <= pr * 0.95;   // like Plate.ItemsOnPlate: centre inside the plate
+    if (onPlate) {
+      const el = existing || document.createElement('div');
+      if (!existing) {
+        el.className = 'item'; el.dataset.key = key; el.innerHTML = itemSvg(key);
+        el.addEventListener('pointerdown', (e2) => startDrag(e2, key, el));
+        plate.appendChild(el);
+      }
+      el.style.left = `${pr + dx - w / 2}px`; el.style.top = `${pr + dy - h / 2}px`; el.style.visibility = 'visible';
+    } else if (existing) {
+      existing.remove();
+    }
+  };
+  document.addEventListener('pointermove', move); document.addEventListener('pointerup', up);
+}
+
+// ---------------------------------------------------------------- intro pictures
+function introVisual(key) {
+  switch (key) {
+    case 'lunch': return `<div class="big">? g</div><div>of carbs on this plate?</div><div style="display:flex;gap:10px;align-items:center">${itemSvg('sandwich')}${itemSvg('apple')}${itemSvg('orange')}</div>`;
+    case 'count': return `<div style="font-size:22px">Count too low &rarr; <b style="color:#d98a00">↑ HIGH</b></div><div style="font-size:22px">Count too high &rarr; <b style="color:#d23a3a">↓ LOW</b></div>
+      <div class="caption">Insulin is matched to the carbs you count.</div>`;
+    case 'guess-intro': return `<div style="display:flex;gap:30px"><div class="name-card">Steamed rice<small>? g</small></div><div class="name-card">Penne<small>? g</small></div></div>
+      <div>Two dishes are served at the buffet. Look closely, then guess.</div>`;
+    case 'build-intro': return `<div style="display:flex;gap:12px;align-items:center">${itemSvg('sandwich')}${itemSvg('bagel')}${itemSvg('banana')}</div><div class="big">target: ? g</div>`;
+    case 'controls': return `<div style="display:flex;flex-direction:column;gap:12px">
+      <div class="ctrl-row"><span class="badge">CLICK</span> Buttons: next, lock in, done</div>
+      <div class="ctrl-row"><span class="badge">ENTER</span> The green button</div>
+      <div class="ctrl-row"><span class="badge">−10 … +10</span> Change your carb guess</div>
+      <div class="ctrl-row"><span class="badge">DRAG</span> Food onto the plate, or off it</div>
+      <div class="ctrl-row"><span class="badge">REPLAY</span> Play the CGM graph again</div></div>`;
+  }
+  return '';
+}
+
+// =====================================================================================================================
+//   Setup screen
+// =====================================================================================================================
+function showSetup() {
+  setWrist(null);
+  let saved = [];
+  try { saved = Object.keys(localStorage).filter((k) => k.startsWith('t1dcgm_log_')).sort(); } catch (e) { /* storage blocked */ }
+  $('stage').innerHTML = `<div class="setup">
+      <h2>2D study version</h2>
+      <p class="note">For the researcher: enter the participant ID, then hand over. The session log is saved in this browser as it goes; use <b>Save log (CSV)</b> at the bottom (or on the results page) to download it.</p>
+      <label for="pid">Participant ID</label>
+      <input type="text" id="pid" value="P01" autocomplete="off">
+      <label><input type="checkbox" id="clearSites" checked> Clear saved CGM sites (do this for each new participant)</label>
+      ${saved.length ? `<label>Logs saved in this browser</label><div class="saved-logs">${saved.map((k) => `<a href="#" data-k="${k}">${k.replace('t1dcgm_log_', '')}</a>`).join('')}</div>` : ''}
+    </div>`;
+  for (const a of document.querySelectorAll('.saved-logs a')) a.onclick = (e) => { e.preventDefault(); downloadText(a.dataset.k.replace('t1dcgm_log_', ''), localStorage.getItem(a.dataset.k) || ''); };
+  Panel.show({ title: 'T1D CGM Trainer', color: COLORS.gold, body: 'Put on a CGM, then count the carbs in your lunch.<br><br><small>Mouse and keyboard. About 10 minutes.</small>',
+    buttons: [{ label: 'START SESSION', kind: 'primary', primary: true, onClick: () => {
+      if ($('clearSites').checked) Sites.clear();
+      Log.begin($('pid').value, '2D');
+      Cgm.start();
+    } }] });
+}
+window.addEventListener('beforeunload', () => { if (Log.key) Log.row('session_end'); });
+showSetup();
+</script>
+</body>
+</html>
