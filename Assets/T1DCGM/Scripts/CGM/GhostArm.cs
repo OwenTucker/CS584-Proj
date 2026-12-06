@@ -15,6 +15,7 @@ namespace T1DCGM
         public Material oldSiteMaterial;
         public Material outlineMaterial;
         public Material sensorMaterial;
+        public Transform forearm;
 
         [Tooltip("Radius of the CGM sensor (a typical on-arm sensor is about 35 mm across).")]
         public float sensorRadius = 0.0175f;
@@ -32,9 +33,10 @@ namespace T1DCGM
         {
             Clear();
             m_Arm = arm;
-            m_Sleeve = Part("Sleeve", TubePatch(arm, -0.05f, 1.05f, -180f, 180f, arm.radius - 0.004f, 24, 6), sleeveMaterial);
-            m_Zone = Part("Allowed Zone", TubePatch(arm, ArmModel.ZoneTMin, ArmModel.ZoneTMax, -ArmModel.ZoneHalfAngle,
-                ArmModel.ZoneHalfAngle, arm.radius + 0.002f, 12, 8), zoneMaterial);
+            FollowArm(arm);
+            m_Sleeve = Part("Sleeve", TubePatch(arm, -0.05f, 1.05f, -180f, 180f, arm.radius, 24, 6), sleeveMaterial);
+            m_Zone = Part("Allowed Zone", TubePatch(arm, ArmModel.ZoneTMin, ArmModel.ZoneTMax, arm.ZoneAngleMin,
+                arm.ZoneAngleMax, arm.radius + 0.001f, 12, 8), zoneMaterial);
 
             foreach (var site in oldSites)
             {
@@ -45,7 +47,7 @@ namespace T1DCGM
 
             if (m_Outline == null)
             {
-                var go = new GameObject("Applicator Outline");
+                var go = new GameObject("Applicator Outline") { layer = gameObject.layer };
                 go.transform.SetParent(transform, false);
                 m_Outline = go.AddComponent<LineRenderer>();
                 m_Outline.useWorldSpace = true;
@@ -58,6 +60,29 @@ namespace T1DCGM
             m_Outline.enabled = false;
         }
 
+        public void FollowArm(ArmModel arm)
+        {
+            transform.SetPositionAndRotation(arm.centreAtShoulder, Quaternion.LookRotation(arm.backDir, arm.axis));
+        }
+
+        public void FollowForearm(Vector3 elbow, Vector3 wrist, bool visible)
+        {
+            if (forearm == null) return;
+            forearm.gameObject.SetActive(visible);
+            if (visible) PlaceLimb(forearm, elbow, wrist);
+        }
+
+        internal static void PlaceLimb(Transform limb, Vector3 start, Vector3 end)
+        {
+            var direction = end - start;
+            float length = direction.magnitude;
+            if (length < 0.01f) return;
+            limb.SetPositionAndRotation((start + end) * 0.5f, Quaternion.FromToRotation(Vector3.up, direction / length));
+            var scale = limb.localScale;
+            scale.y = length * 0.5f; // Unity's capsule mesh is two units tall.
+            limb.localScale = scale;
+        }
+
         public void SetVisible(bool visible) => SetVisible(visible, visible);
 
         /// <summary>The sleeve alone stands in for the real arm when passthrough is off; zone and old sites are guidance.</summary>
@@ -65,6 +90,7 @@ namespace T1DCGM
         {
             if (m_Sleeve != null) m_Sleeve.SetActive(sleeve);
             if (m_Zone != null) m_Zone.SetActive(guidance);
+            if ((!sleeve || !guidance) && forearm != null) forearm.gameObject.SetActive(false);
             foreach (var s in m_OldSites) if (s != null) s.SetActive(guidance);
             if (!guidance && m_Outline != null) m_Outline.enabled = false;
         }
@@ -110,7 +136,7 @@ namespace T1DCGM
         public void Clear()
         {
             foreach (Transform child in transform)
-                if (m_Outline == null || child != m_Outline.transform)
+                if (child != forearm && (m_Outline == null || child != m_Outline.transform))
                     Destroy(child.gameObject);
             m_OldSites.Clear();
             m_Sleeve = m_Zone = null;
@@ -118,7 +144,7 @@ namespace T1DCGM
 
         GameObject Part(string name, Mesh mesh, Material material)
         {
-            var go = new GameObject(name, typeof(MeshFilter), typeof(MeshRenderer));
+            var go = new GameObject(name, typeof(MeshFilter), typeof(MeshRenderer)) { layer = gameObject.layer };
             go.transform.SetParent(transform, false);
             go.GetComponent<MeshFilter>().sharedMesh = mesh;
             var r = go.GetComponent<MeshRenderer>();
@@ -127,8 +153,8 @@ namespace T1DCGM
             return go;
         }
 
-        /// <summary>Curved patch of the arm cylinder, in world space (this object stays at the origin).</summary>
-        static Mesh TubePatch(ArmModel arm, float t0, float t1, float a0, float a1, float r, int around, int along)
+        /// <summary>Curved patch of the arm cylinder, in the moving sleeve’s local space.</summary>
+        Mesh TubePatch(ArmModel arm, float t0, float t1, float a0, float a1, float r, int around, int along)
         {
             var verts = new List<Vector3>();
             var normals = new List<Vector3>();
@@ -141,8 +167,8 @@ namespace T1DCGM
                 {
                     float a = Mathf.Lerp(a0, a1, (float)i / around);
                     var n = arm.DirectionAt(a);
-                    verts.Add(arm.CentreAt(t) + n * r);
-                    normals.Add(n);
+                    verts.Add(transform.InverseTransformPoint(arm.CentreAt(t) + n * r));
+                    normals.Add(transform.InverseTransformDirection(n));
                     uvs.Add(new Vector2((float)i / around, (float)j / along));
                 }
             }

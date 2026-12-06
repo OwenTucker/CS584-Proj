@@ -46,6 +46,7 @@ namespace T1DCGM.EditorTools
             {
                 PrepareAssets();
                 PassthroughPrototypeBuilder.EnableFeaturesMenu();
+                QuestBodyTrackingBuild.Enable();
                 BuildLunchScene(); // one scene: CGM station in the cafeteria, then the buffet
                 SetBuildScenes(k_LunchScenePath);
                 // The CGM used to be its own scene; it now lives in the cafeteria. Drop the old generated scene.

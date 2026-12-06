@@ -8,7 +8,7 @@ namespace T1DCGM
     /// along the controller's forward direction: the part of the real controller that touches the skin is where the
     /// virtual tool touches it.
     /// With <see cref="keepGrabAngle"/>, the tool instead keeps the angle it had relative to the hand when it was picked
-    /// up (its middle sits on the tip), so it can be held however is comfortable, and a second hand can turn it
+    /// up (its face still sits on the tip), so it can be held however is comfortable, and a second hand can turn it
     /// (<see cref="BeginTwist"/>).
     /// Release GRIP to put it back where it started.
     /// </summary>
@@ -27,7 +27,6 @@ namespace T1DCGM
         Transform m_Controller;
         Vector3 m_TipOffset;
         Quaternion m_GrabRotation;
-        Vector3 m_GrabCentre;
         Transform m_Twister;
         Quaternion m_TwistStart;
 
@@ -56,12 +55,11 @@ namespace T1DCGM
             m_Controller = controller;
             m_TipOffset = tipOffset;
             m_GrabRotation = Quaternion.Inverse(controller.rotation) * transform.rotation;
-            m_GrabCentre = transform.InverseTransformPoint(ClosestPoint());
         }
 
         /// <summary>
         /// Second hand takes hold (only with <see cref="keepGrabAngle"/>): turning <paramref name="otherHand"/> turns the
-        /// tool by the same amount around its middle, while the first hand keeps carrying it.
+        /// tool around its contact face, while the first hand keeps carrying it.
         /// </summary>
         public void BeginTwist(Transform otherHand)
         {
@@ -104,12 +102,12 @@ namespace T1DCGM
             var tip = m_Controller.TransformPoint(m_TipOffset);
             if (keepGrabAngle)
             {
-                // Same angle in the hand as when it was picked up; its middle rides on the controller tip.
+                // Keep the grab angle and align the tool face with the calibrated controller tip.
                 var rotation = m_Controller.rotation * m_GrabRotation;
                 if (m_Twister != null)
                     rotation = m_Twister.rotation * Quaternion.Inverse(m_TwistStart) * rotation; // add the second hand's turn
                 transform.rotation = rotation;
-                transform.position += tip - transform.TransformPoint(m_GrabCentre);
+                transform.position += tip - face.position;
                 return;
             }
 

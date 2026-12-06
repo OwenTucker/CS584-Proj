@@ -1067,7 +1067,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 90ae1e8c3c7a542bba339faf2e771c5a, type: 3}
   m_Name: AndroidXRSupportFeature Android
   m_EditorClassIdentifier: 
-  m_enabled: 1
+  m_enabled: 0
   nameUi: Android XR Support
   version: 1.0.0
   featureIdInternal: com.unity.openxr.feature.androidxr-support
@@ -1346,6 +1346,7 @@ MonoBehaviour:
   - {fileID: -4622232450558264841}
   - {fileID: 2494903514831033625}
   - {fileID: -8081981933519754069}
+  - {fileID: 3429114208030129036}
   - {fileID: 4882435304454363559}
   - {fileID: 4260254090862286588}
   customLoaderName: 
@@ -1935,6 +1936,28 @@ MonoBehaviour:
   required: 0
   customRuntimeLoaderName: 
   enableSubsampledLayout: 0
+--- !u!114 &3429114208030129036
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 191e14453c5014ca0b578a0427d4e331, type: 3}
+  m_Name: QuestBodyTracking Android
+  m_EditorClassIdentifier: Assembly-CSharp::T1DCGM.QuestBodyTracking
+  m_enabled: 1
+  nameUi: T1D CGM body tracking
+  version: 1.0.0
+  featureIdInternal: edu.cs584.cgm.bodytracking
+  openxrExtensionStrings: XR_FB_body_tracking XR_META_body_tracking_fidelity
+  company: T1DCGM
+  priority: 0
+  targetOpenXRApiVersion:
+  required: 0
+  customRuntimeLoaderName:
 --- !u!114 &3566024783637146022
 MonoBehaviour:
   m_ObjectHideFlags: 0

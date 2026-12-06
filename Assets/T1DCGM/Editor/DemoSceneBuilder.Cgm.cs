@@ -5,6 +5,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.XR.ARFoundation;
+using Unity.XR.CoreUtils;
 
 namespace T1DCGM.EditorTools
 {
@@ -52,21 +53,21 @@ namespace T1DCGM.EditorTools
             tryLabel.transform.localPosition = new Vector3(0f, 0.12f, 0f);
             tryLabel.gameObject.AddComponent<BillboardLabel>().height = 0.12f;
 
-            // Mirror screen front-left, angled toward the user.
+            // Runtime places this panel at the learner's front-left.
             var mirrorRoot = new GameObject("Mirror Screen").transform;
             mirrorRoot.SetParent(st, false);
-            var mirrorPos = new Vector3(-0.5f, 1.35f, 0.62f);
+            var mirrorPos = new Vector3(-0.62f, 1.32f, 0.66f);
             mirrorRoot.localPosition = mirrorPos;
             mirrorRoot.localRotation = Quaternion.LookRotation(new Vector3(mirrorPos.x, 0f, mirrorPos.z).normalized, Vector3.up);
-            Box("Frame", mirrorRoot, s_Mats["Dark"], new Vector3(0f, 0f, 0.006f), new Vector3(0.44f, 0.44f, 0.01f), false);
+            Box("Frame", mirrorRoot, s_Mats["Dark"], new Vector3(0f, 0f, 0.006f), new Vector3(0.53f, 0.53f, 0.01f), false);
             var screen = GameObject.CreatePrimitive(PrimitiveType.Quad);
             screen.name = "Screen";
             Object.DestroyImmediate(screen.GetComponent<Collider>());
             screen.transform.SetParent(mirrorRoot, false);
-            screen.transform.localScale = new Vector3(0.4f, 0.4f, 1f);
+            screen.transform.localScale = new Vector3(0.49f, 0.49f, 1f);
             screen.GetComponent<Renderer>().sharedMaterial = s_Mats["MirrorScreen"];
-            var mirrorLabel = Text3D("Label", mirrorRoot, "<b>MIRROR</b>  back of your left arm", 0.14f, Color.white, new Vector2(0.44f, 0.03f));
-            mirrorLabel.transform.localPosition = new Vector3(0f, 0.245f, 0f);
+            var mirrorLabel = Text3D("Label", mirrorRoot, "<b>YOUR LEFT ARM</b>  side view", 0.14f, Color.white, new Vector2(0.53f, 0.04f));
+            mirrorLabel.transform.localPosition = new Vector3(0f, 0.29f, 0f);
             SetLayer(mirrorRoot.gameObject, k_UILayer);
 
             // Figure to the right of the board showing where to touch during calibration.
@@ -74,32 +75,35 @@ namespace T1DCGM.EditorTools
             SetLayer(calibrationGuide.gameObject, k_UILayer);
 
             // ---- world-space parts (the calibrated arm lives in tracking space)
-            var ghostGo = new GameObject("Ghost Arm");
-            var ghost = ghostGo.AddComponent<GhostArm>();
-            ghost.sleeveMaterial = s_Mats["Sleeve"];
-            ghost.zoneMaterial = s_Mats["Zone"];
-            ghost.oldSiteMaterial = s_Mats["OldSite"];
-            ghost.outlineMaterial = s_Mats["Line"];
-            ghost.sensorMaterial = s_Mats["Sensor"];
+            var ghost = BuildSleeve("Ghost Arm", s_Mats["Sleeve"]);
 
+            int mirrorLayer = LayerMask.NameToLayer("CGM Mirror");
+            if (mirrorLayer < 0)
+                throw new System.InvalidOperationException("The CGM Mirror layer is missing from Project Settings.");
+            cam.cullingMask &= ~(1 << mirrorLayer);
             var mirrorCamGo = new GameObject("Mirror Camera");
             var mirrorCam = mirrorCamGo.AddComponent<Camera>();
-            mirrorCam.fieldOfView = 45f;
+            mirrorCam.orthographic = true;
+            mirrorCam.orthographicSize = 0.49f;
             mirrorCam.nearClipPlane = 0.05f;
             mirrorCam.farClipPlane = 5f;
-            mirrorCam.cullingMask = ~(1 << k_UILayer);
+            mirrorCam.cullingMask = 1 << mirrorLayer;
             mirrorCam.enabled = false;
             var mirrorUrp = mirrorCam.GetUniversalAdditionalCameraData();
             if (mirrorUrp != null) mirrorUrp.renderPostProcessing = false;
             var mirror = mirrorCamGo.AddComponent<ArmMirror>();
             mirror.mirrorCamera = mirrorCam;
             mirror.display = screen.GetComponent<Renderer>();
+            BuildMirrorMannequin(mirror, applicator, wipe, mirrorLayer);
 
             // ---- trainer
             var trainerGo = new GameObject("CGM Application Trainer");
             var trainer = trainerGo.AddComponent<CGMApplicationTrainer>();
             trainer.board = board;
             trainer.xrCamera = cam;
+            var origin = rig.GetComponent<XROrigin>();
+            trainer.trackingSpace = origin != null && origin.CameraFloorOffsetObject != null
+                ? origin.CameraFloorOffsetObject.transform : cam.transform.parent;
             trainer.rightController = FindChild(rig, "Right Controller");
             trainer.leftController = FindChild(rig, "Left Controller");
             trainer.ghost = ghost;
@@ -130,6 +134,60 @@ namespace T1DCGM.EditorTools
             // The room's floor is hidden in passthrough; this one keeps the rig from falling.
             BuildPassthroughFloor();
             return trainer;
+        }
+
+        static GhostArm BuildSleeve(string name, Material material)
+        {
+            var sleeve = new GameObject(name).AddComponent<GhostArm>();
+            sleeve.sleeveMaterial = material;
+            sleeve.zoneMaterial = s_Mats["Zone"];
+            sleeve.oldSiteMaterial = s_Mats["OldSite"];
+            sleeve.outlineMaterial = s_Mats["Line"];
+            sleeve.sensorMaterial = s_Mats["Sensor"];
+            sleeve.forearm = Prim("Left Forearm", PrimitiveType.Capsule, sleeve.transform, material, Vector3.zero,
+                new Vector3(0.072f, 0.12f, 0.072f)).transform;
+            sleeve.forearm.gameObject.SetActive(false);
+            return sleeve;
+        }
+
+        static void BuildMirrorMannequin(ArmMirror mirror, HeldTool applicator, HeldTool wipe, int layer)
+        {
+            var root = new GameObject("Mirror Mannequin").transform;
+            mirror.mannequin = root;
+            mirror.torso = Prim("Torso", PrimitiveType.Capsule, root, s_Mats["Dark"], Vector3.zero, new Vector3(0.36f, 0.23f, 0.20f)).transform;
+            mirror.leftShoulder = Prim("Left Shoulder", PrimitiveType.Sphere, root, s_Mats["Blue"], Vector3.zero, Vector3.one * 0.09f).transform;
+            mirror.rightShoulder = Prim("Right Shoulder", PrimitiveType.Sphere, root, s_Mats["Grey"], Vector3.zero, Vector3.one * 0.09f).transform;
+            mirror.leftHand = Prim("Left Hand", PrimitiveType.Sphere, root, s_Mats["Blue"], Vector3.zero, new Vector3(0.06f, 0.085f, 0.06f)).transform;
+            mirror.rightUpperArm = Prim("Right Upper Arm", PrimitiveType.Capsule, root, s_Mats["Grey"], Vector3.zero, new Vector3(0.09f, 0.14f, 0.09f)).transform;
+            mirror.rightForearm = Prim("Right Forearm", PrimitiveType.Capsule, root, s_Mats["Grey"], Vector3.zero, new Vector3(0.065f, 0.12f, 0.065f)).transform;
+            mirror.rightHand = Prim("Right Hand", PrimitiveType.Sphere, root, s_Mats["Grey"], Vector3.zero, new Vector3(0.06f, 0.085f, 0.06f)).transform;
+            mirror.sleeve = BuildSleeve("Left Upper Arm", s_Mats["Blue"]);
+            mirror.sleeve.transform.SetParent(root, false);
+            mirror.applicator = applicator;
+            mirror.wipe = wipe;
+            mirror.applicatorView = BuildMirrorTool(root, applicator);
+            mirror.wipeView = BuildMirrorTool(root, wipe);
+            var label = Text3D("Left Shoulder Label", mirror.leftShoulder, "<b>LEFT</b>", 0.20f, Color.white, new Vector2(1.5f, 0.4f));
+            label.transform.localPosition = new Vector3(0f, 0.8f, -0.8f);
+            SetLayer(root.gameObject, layer);
+            root.gameObject.SetActive(false);
+        }
+
+        static Transform BuildMirrorTool(Transform parent, HeldTool tool)
+        {
+            var copy = new GameObject(tool.gameObject.name).transform;
+            copy.SetParent(parent, false);
+            foreach (Transform child in tool.transform)
+            {
+                var mesh = child.GetComponent<MeshFilter>();
+                var renderer = child.GetComponent<MeshRenderer>();
+                if (mesh == null || renderer == null || child.GetComponent<TMP_Text>() != null) continue;
+                var part = Part(child.name, copy, mesh.sharedMesh, renderer.sharedMaterial);
+                part.transform.SetLocalPositionAndRotation(child.localPosition, child.localRotation);
+                part.transform.localScale = child.localScale;
+            }
+            copy.gameObject.SetActive(false);
+            return copy;
         }
 
         /// <summary>Black sphere around the head (inside faces drawn) used to fade between the cafeteria and passthrough.</summary>
@@ -190,59 +248,59 @@ namespace T1DCGM.EditorTools
         }
 
         /// <summary>
-        /// Simple figure of the learner seen from behind (its back faces the learner, so its left arm is on their left),
-        /// with a pulsing dot on the next calibration touch point. Left arm highlighted; right arm greyed.
+        /// Front view of the learner with a bent left elbow so the two touch points are visible.
         /// </summary>
         static CalibrationGuide BuildCalibrationGuide(Transform parent, Vector3 localPosition)
         {
-            var root = new GameObject("Calibration Guide (you, from behind)");
+            var root = new GameObject("Calibration Guide (front view)");
             root.transform.SetParent(parent, false);
             root.transform.localPosition = localPosition;
             root.transform.localRotation = Quaternion.LookRotation(new Vector3(localPosition.x, 0f, localPosition.z).normalized, Vector3.up);
-            var r = root.transform;
+            var figure = new GameObject("Figure").transform;
+            figure.SetParent(root.transform, false);
+            figure.localRotation = Quaternion.Euler(0f, 160f, 0f);
 
             var body = s_Mats["Grey"];
             var arm = s_Mats["White"];
-            Prim("Head", PrimitiveType.Sphere, r, body, new Vector3(0f, 0.2f, 0f), Vector3.one * 0.09f);
-            Box("Torso", r, body, new Vector3(0f, 0.03f, 0f), new Vector3(0.2f, 0.24f, 0.09f), false);
+            Prim("Head", PrimitiveType.Sphere, figure, body, new Vector3(0f, 0.2f, 0f), Vector3.one * 0.09f);
+            Box("Torso", figure, body, new Vector3(0f, 0.03f, 0f), new Vector3(0.2f, 0.24f, 0.09f), false);
             for (int side = -1; side <= 1; side += 2)
             {
-                bool left = side < 0; // -X is the figure's (and the learner's) left
+                bool left = side < 0;
                 var mat = left ? arm : body;
                 string n = left ? "Left" : "Right";
-                Prim(n + " Shoulder", PrimitiveType.Sphere, r, mat, new Vector3(0.125f * side, 0.125f, 0f), Vector3.one * 0.065f);
-                Prim(n + " Upper Arm", PrimitiveType.Capsule, r, mat, new Vector3(0.135f * side, 0.035f, 0f), new Vector3(0.055f, 0.085f, 0.055f));
-                Prim(n + " Elbow", PrimitiveType.Sphere, r, mat, new Vector3(0.135f * side, -0.06f, 0f), Vector3.one * 0.05f);
-                Prim(n + " Forearm", PrimitiveType.Capsule, r, mat, new Vector3(0.135f * side, -0.15f, 0f), new Vector3(0.045f, 0.08f, 0.045f));
+                Prim(n + " Shoulder", PrimitiveType.Sphere, figure, mat, new Vector3(0.125f * side, 0.125f, 0f), Vector3.one * 0.065f);
+                Prim(n + " Upper Arm", PrimitiveType.Capsule, figure, mat, new Vector3(0.135f * side, 0.035f, 0f),
+                    new Vector3(0.055f, 0.085f, 0.055f));
+                var elbow = new Vector3(0.135f * side, -0.06f, 0f);
+                Prim(n + " Elbow", PrimitiveType.Sphere, figure, mat, elbow, Vector3.one * 0.05f);
+                var end = new Vector3(0f, -0.10f, left ? 0.11f : 0f);
+                var forearm = Prim(n + " Forearm", PrimitiveType.Capsule, figure, mat, elbow + end * 0.5f,
+                    new Vector3(0.045f, end.magnitude * 0.5f, 0.045f));
+                forearm.transform.localRotation = Quaternion.FromToRotation(Vector3.down, end);
             }
 
-            // Touch points on the left arm; -Z is the figure's back (the side facing the learner).
             var points = new[]
             {
-                new Vector3(-0.125f, 0.16f, 0f),     // top of shoulder
-                new Vector3(-0.135f, -0.06f, -0.03f), // point of elbow
-                new Vector3(-0.135f, 0.035f, -0.03f), // back of upper arm, halfway down
+                new Vector3(-0.125f, 0.16f, 0f),
+                new Vector3(-0.135f, -0.052f, 0.028f),
             };
             var targets = new Transform[points.Length];
-            var done = new GameObject[points.Length];
             for (int i = 0; i < points.Length; i++)
             {
-                targets[i] = new GameObject("Target " + (i + 1)).transform;
-                targets[i].SetParent(r, false);
+                targets[i] = new GameObject($"Calibration Point {i + 1}").transform;
+                targets[i].SetParent(figure, false);
                 targets[i].localPosition = points[i];
-                done[i] = Prim("Done " + (i + 1), PrimitiveType.Sphere, r, s_Mats["Green"], points[i], Vector3.one * 0.02f);
-                done[i].SetActive(false);
             }
-            var marker = Prim("Touch Here", PrimitiveType.Sphere, r, s_Mats["Arrow"], points[0], Vector3.one * 0.03f);
+            var marker = Prim("Touch Here", PrimitiveType.Sphere, figure, s_Mats["Arrow"], points[0], Vector3.one * 0.024f);
 
-            var title = Text3D("Title", r, "<b>YOU</b>  (seen from behind)", 0.11f, new Color(0.75f, 0.82f, 0.9f), new Vector2(0.4f, 0.03f));
+            var title = Text3D("Title", root.transform, "<b>YOU</b>  (front view)", 0.11f, new Color(0.75f, 0.82f, 0.9f), new Vector2(0.4f, 0.03f));
             title.transform.localPosition = new Vector3(0f, 0.28f, 0f);
-            var caption = Text3D("Caption", r, "", 0.15f, new Color(1f, 0.84f, 0.25f), new Vector2(0.4f, 0.04f));
+            var caption = Text3D("Caption", root.transform, "", 0.15f, new Color(1f, 0.84f, 0.25f), new Vector2(0.4f, 0.04f));
             caption.transform.localPosition = new Vector3(0f, -0.25f, 0f);
 
             var guide = root.AddComponent<CalibrationGuide>();
             guide.targets = targets;
-            guide.doneDots = done;
             guide.marker = marker.transform;
             guide.caption = caption;
             return guide;

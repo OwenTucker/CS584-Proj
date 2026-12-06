@@ -24,6 +24,13 @@ namespace T1DCGM
                 device.SendHapticImpulse(0u, Mathf.Clamp01(amplitude), seconds);
         }
 
+        /// <summary>True when the Input System reports both position and rotation tracking.</summary>
+        public static bool IsPoseTracked(TrackedDevice device)
+        {
+            const int required = (int)(InputTrackingState.Position | InputTrackingState.Rotation);
+            return device != null && device.isTracked.isPressed && (device.trackingState.ReadValue() & required) == required;
+        }
+
         /// <summary>Finds a transform anywhere in the loaded scenes by exact name.</summary>
         public static Transform FindByName(string name)
         {

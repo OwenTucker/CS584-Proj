@@ -14,13 +14,14 @@ One scene, a cafeteria (`Assets/T1DCGM/Scenes/Lunch.unity`):
   - Intro: what a CGM is (a glucose reading every 5 minutes) and why you put it on before lunch.
   - For the arm steps the cafeteria fades to **passthrough**, so you see your real room and arm; it fades back to the
     cafeteria for the result. Without passthrough you stay in the cafeteria and your arm is shown as a blue sleeve.
-  - Arm calibration: touch the controller to your left shoulder, elbow and the back of your upper arm. A figure of you
-    (seen from behind) shows each touch point with a pulsing yellow dot.
+  - Press **A** to start calibration. Touch the top of your left shoulder, then bend your elbow slightly and touch
+    the crease on the inside of the bend. Press **A** at each point. The app estimates the back-outside target from
+    these two touches. Quest body tracking moves the sleeve and target with your arm.
   - Clean the site with an alcohol wipe, pick up a one-piece applicator (it keeps the angle you grab it at; hold left
     GRIP near it and twist your left hand to turn it), press it flat onto the back of your real arm (TRIGGER clicks it
     in, no waiting), pull away. Scored on site, flatness and site rotation.
-  - Guidance tiers: Guided (virtual sleeve, green zone, mirror view of the back of the arm, haptics), Haptics only,
-    No help. Teleporting is locked until the CGM is on (moving would move the calibrated arm).
+  - Guidance tiers: Guided (virtual sleeve, green zone, first-person forearm and left-side mirror with the held tool, haptics),
+    Haptics only, No help. Teleporting is locked until the CGM is on (moving would move the calibrated arm).
   - A on the result starts lunch. The warm-up hour is skipped: the CGM reads straight away.
 - **Lunch at the buffet**, with your CGM: its reading is on your **left wrist** (top of the left controller) and every
   meal's CGM trace starts from it.
@@ -47,9 +48,10 @@ One scene, a cafeteria (`Assets/T1DCGM/Scenes/Lunch.unity`):
 - Font: Atkinson Hyperlegible (Braille Institute, SIL Open Font License) in `Assets/T1DCGM/FontSources`; Inter is
   the fallback for symbols.
 
-Controls: GRIP pick up, TRIGGER click the applicator in, A continue / record touch, B recalibrate (CGM) or back
-(lunch), left Y switch passthrough on or off during the arm steps, thumbstick forward to teleport, poke 3D buttons
-with the controller.
+Use **GRIP** to pick up tools and **TRIGGER** to press the applicator. **A** continues or records a touch.
+**B** starts or restarts two-touch calibration during the CGM lesson, or goes back at lunch.
+Use left **Y** to switch passthrough during the arm steps, the thumbstick to teleport once lunch starts,
+and the controller to poke 3D buttons.
 
 ## Requirements
 

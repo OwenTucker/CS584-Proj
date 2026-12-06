@@ -28,7 +28,7 @@ the outside). The applicator is pushed straight into the screen, so the tilt is 
 cursor and your line of sight: to press it on flat you turn the arm until that spot faces you. Haptic buzzes become a
 short shake of the arm view.
 
-Not in 2D: the three-touch arm calibration (there is no body to calibrate), two-handed turning, and real-size viewing.
+Not in 2D: the two-touch arm calibration (there is no body to calibrate), two-handed turning, and real-size viewing.
 The bowls are drawn to scale next to a 19 cm dinner fork, and plate items are drawn at a common scale on a 27 cm plate.
 
 ## Log format
