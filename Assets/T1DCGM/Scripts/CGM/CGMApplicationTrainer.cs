@@ -88,7 +88,7 @@ namespace T1DCGM
         Vector3 m_PressPoint;
         Placement m_PressPlacement;
         float m_PressTilt;
-        bool m_RecordCalibrationTouch;
+        bool m_CalibrationGripRequested;
         Vector3 m_CalibrationShoulder;
         Vector3 m_CalibrationForward;
         readonly UpperArmEstimator m_Estimator = new UpperArmEstimator();
@@ -152,7 +152,7 @@ namespace T1DCGM
 
         void OnDisable()
         {
-            m_RecordCalibrationTouch = false;
+            m_CalibrationGripRequested = false;
             m_PressController = null;
             ReleaseHeld();
             m_Confirm.performed -= OnConfirm;
@@ -198,24 +198,21 @@ namespace T1DCGM
 
         void OnConfirm(InputAction.CallbackContext _)
         {
-            switch (step)
-            {
-                case CgmStep.Intro:
-                    BeginCalibration();
-                    break;
-                case CgmStep.CalibShoulder:
-                case CgmStep.CalibElbow:
-                case CgmStep.CalibMiddleArm:
-                    // Read the rig after the Input System finishes updating all of its tracked poses.
-                    m_RecordCalibrationTouch = true;
-                    break;
-                case CgmStep.Result:
-                    StartLunch();
-                    break;
-            }
+            if (step == CgmStep.Result)
+                StartLunch();
         }
 
-        void OnGripDown(InputAction.CallbackContext _) => GripTool(rightController, XRNode.RightHand);
+        void OnGripDown(InputAction.CallbackContext _)
+        {
+            if (step == CgmStep.Intro || IsCalibrating(step))
+            {
+                // Read the current controller pose and any guide selection after XR updates.
+                m_CalibrationGripRequested = true;
+                return;
+            }
+            GripTool(rightController, XRNode.RightHand);
+        }
+
         void OnLeftGripDown(InputAction.CallbackContext _) => GripTool(leftController, XRNode.LeftHand);
 
         void GripTool(Transform controller, XRNode hand)
@@ -500,7 +497,7 @@ namespace T1DCGM
         {
             StopPlacementHaptic();
             step = next;
-            m_RecordCalibrationTouch = false;
+            m_CalibrationGripRequested = false;
             m_PressController = null;
             if (next == CgmStep.Intro)
             {
@@ -550,25 +547,26 @@ namespace T1DCGM
                     board.Show(counter, "Before you eat: put on your CGM", k_Yellow,
                         "A CGM reads your glucose <b>every 5 minutes</b>, day and night.\n\n" +
                         "Put one on <b>your own arm</b>, then see how lunch changes your glucose.\n\n" +
+                        "Squeeze <b>GRIP</b>, the side button under your right middle finger, to start.\n\n" +
                         "<size=85%>The room switches to your real room so you can see your arm.</size>",
-                        "A: start three-touch calibration" + (station != null ? "      X: move board" : ""), progress);
+                        "Right GRIP: start calibration" + (station != null ? "      X: move board" : ""), progress);
                     break;
                 case CgmStep.CalibShoulder:
                     board.Show(counter, "Top of your left shoulder", Color.white,
                         "Bend your left elbow slightly and rest your upper arm at your side. Keep this pose for all three touches.\n\n" +
-                        "Touch the <b>top of your left shoulder</b> with the cyan dot." + figureHint,
-                        "A: record    B: restart", progress);
+                        "Touch the <b>top of your left shoulder</b> with the cyan dot. Squeeze GRIP to record, then release." + figureHint,
+                        "Right GRIP: record    B: restart", progress);
                     break;
                 case CgmStep.CalibElbow:
                     board.Show(counter, "Crease inside your left elbow", Color.white,
                         "Keep your left elbow slightly bent. Touch the <b>crease inside the bend</b> with the cyan dot." + figureHint,
-                        "A: record    B: restart", progress);
+                        "Right GRIP: record    B: restart", progress);
                     break;
                 case CgmStep.CalibMiddleArm:
                     board.Show(counter, "The middle point of the upper arm", Color.white,
                         "Keep your left elbow slightly bent. Touch the <b>front of your upper arm</b> with the cyan dot, halfway " +
                         "between your shoulder and elbow." + figureHint,
-                        "A: record    B: restart", progress);
+                        "Right GRIP: record    B: restart", progress);
                     break;
                 case CgmStep.Clean:
                     board.Show(counter, "Clean the site", Color.white,
@@ -606,10 +604,13 @@ namespace T1DCGM
             board.RefreshLive();
             if (m_Tip != null) m_Tip.localPosition = tipOffset;
 
-            if (m_RecordCalibrationTouch)
+            if (m_CalibrationGripRequested)
             {
-                m_RecordCalibrationTouch = false;
-                RecordCalibrationTouch();
+                m_CalibrationGripRequested = false;
+                if (step == CgmStep.Intro)
+                    BeginCalibration();
+                else if (IsCalibrating(step))
+                    RecordCalibrationTouch();
                 return;
             }
 

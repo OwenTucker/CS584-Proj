@@ -11,6 +11,8 @@ using UnityEngine.XR.Interaction.Toolkit;
 using UnityEngine.XR.Interaction.Toolkit.Interactables;
 using UnityEngine.XR.Interaction.Toolkit.Locomotion.Jump;
 using UnityEngine.XR.Interaction.Toolkit.Locomotion.Teleportation;
+using UnityEngine.XR.Interaction.Toolkit.Locomotion.Turning;
+using UnityEngine.XR.Interaction.Toolkit.Samples.StarterAssets;
 
 namespace T1DCGM.EditorTools
 {
@@ -119,6 +121,23 @@ namespace T1DCGM.EditorTools
             // A is "jump" in the template; the demo uses A to continue / record touches.
             foreach (var jump in rig.GetComponentsInChildren<JumpProvider>(true))
                 jump.enabled = false;
+
+            var rightController = FindChild(rig, "Right Controller");
+            if (rightController != null && rightController.TryGetComponent<ControllerInputActionManager>(out var rightInput))
+            {
+                rightInput.smoothTurnEnabled = true;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(rightInput);
+            }
+            foreach (var snapTurn in rig.GetComponentsInChildren<SnapTurnProvider>(true))
+            {
+                snapTurn.enabled = false;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(snapTurn);
+            }
+            foreach (var smoothTurn in rig.GetComponentsInChildren<ContinuousTurnProvider>(true))
+            {
+                smoothTurn.enableTurnAround = false;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(smoothTurn);
+            }
 
             var simulatorPath = AssetDatabase.FindAssets("XR Interaction Simulator t:Prefab")
                 .Select(AssetDatabase.GUIDToAssetPath)

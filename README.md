@@ -14,11 +14,11 @@ One scene, a cafeteria (`Assets/T1DCGM/Scenes/Lunch.unity`):
   - Intro: what a CGM is (a glucose reading every 5 minutes) and why you put it on before lunch.
   - For the arm steps the cafeteria fades to **passthrough**, so you see your real room and arm; it fades back to the
     cafeteria for the result. Without passthrough you stay in the cafeteria and your arm is shown as a blue sleeve.
-  - Press **A** to start calibration. Keep your left elbow slightly bent and your upper arm at your side for all
-    three touches. Touch the top of your left shoulder, the crease inside your elbow, and the front at the middle
-    point of the upper arm. Press **A** at each point. The last touch estimates sleeve diameter and locates the
-    green target at the same height, around the outer side toward the back. Quest body tracking moves the sleeve
-    and target with your arm.
+  - Squeeze the right **GRIP**, the side button under your middle finger, to start calibration. Keep your left elbow
+    slightly bent and your upper arm at your side. Touch the top of your left shoulder, the crease inside your elbow,
+    and the front at the middle point of the upper arm. Squeeze and release **GRIP** at each point. The last touch
+    estimates sleeve diameter and locates the green target at the same height, around the outer side toward the
+    back. Quest body tracking moves the sleeve and target with your arm.
   - Point at the wheel on the calibration figure or left-side mirror, hold **GRIP**, and drag sideways to turn the view.
   - Clean the site with the alcohol wipe, then hold the applicator flat on the outer side of your upper arm, toward
     the back. In Guided and Haptics Only, a steady vibration in the hand carrying the applicator means it is ready.
@@ -55,11 +55,12 @@ One scene, a cafeteria (`Assets/T1DCGM/Scenes/Lunch.unity`):
   the fallback for symbols.
 
 Use either **GRIP** near the wipe or applicator to hold it where you picked it up. Grip with the other hand too to
-turn it or pass it between hands. When you let go with both hands, the tool returns to the desk. **A** continues or
-records a touch.
+turn it or pass it between hands. When you let go with both hands, the tool returns to the desk. **A** operates the
+buffet tablet.
 **B** starts or restarts three-touch calibration during the CGM lesson, or goes back at lunch.
 Use left **Y** to switch passthrough during the arm steps, the thumbstick to teleport once lunch starts,
 and the controller to poke 3D buttons.
+Tilt the right thumbstick left or right to turn smoothly.
 
 ## Requirements
 
