@@ -5,102 +5,115 @@ using UnityEngine;
 namespace T1DCGM
 {
     /// <summary>
-    /// Upper-arm model fitted to the shoulder and elbow crease, then moved by the current tracking pose.
-    /// The estimator updates the world-space frame as the headset and left controller move.
-    ///
-    /// The arm is treated as a cylinder of radius <see cref="radius"/> with a rear-outside skin point estimated during calibration.
-    /// A point on the arm is described by (t, angle): t runs 0 at the shoulder to 1 at the elbow, angle is degrees around
-    /// the arm measured from that skin point (positive toward the outside of the arm).
+    /// The shoulder and elbow set the length of the arm. A touch on its front sets the radius
+    /// and locates the rear-outside placement zone. Tracking moves the frame with the fitted size and zone.
+    /// Sites use (t, angle): t runs from shoulder (0) to elbow (1), and the angle uses a fixed
+    /// rear-outside reference so moving the placement zone does not move saved sites around the arm.
     /// </summary>
     [System.Serializable]
     public class ArmModel
     {
         public Vector3 shoulder;
         public Vector3 elbow;
-        public Vector3 back;
-        public readonly float radius = 0.0585f; // Fixed 11.7 cm demo diameter.
+        public float radius { get; private set; }
         public bool valid;
 
         // Derived frame
         public Vector3 axis;        // unit, shoulder -> elbow
         public float length;        // shoulder -> elbow distance along the axis
-        public Vector3 backDir;     // unit, from the arm centre line toward the estimated rear-outside skin point
-        public Vector3 outDir;      // unit, perpendicular to axis and backDir, pointing away from the body
-        public Vector3 centreAtShoulder;
+        public Vector3 backDir;     // unit, from the arm centre line toward the rear-outside reference
+        public Vector3 outDir;      // unit, perpendicular to axis and backDir, toward the outside of the arm
 
-        // Allowed zone for this CGM (back of the upper arm).
-        public const float ZoneTMin = 0.3f, ZoneTMax = 0.75f;
         const float k_ElbowCreaseOffset = 0.025f; // Estimated distance from the crease to the hinge.
-        const float k_ZoneHalfAngle = 50f;
-        const float k_SideMargin = 12f;
-        public float ZoneAngleMin { get; private set; } = -k_ZoneHalfAngle;
-        public float ZoneAngleMax { get; private set; } = k_ZoneHalfAngle;
+        const float k_ZoneHalfLength = 0.225f;
+        const float k_ZoneHalfAngle = 45f;
+        const float k_FrontTouchTolerance = 55f;
+        const float k_MaxSiteAngleAdjustment = 15f;
+        float m_FrontAngle;
+        public float ZoneTMin { get; private set; }
+        public float ZoneTMax { get; private set; }
+        public float ZoneAngleMin { get; private set; }
+        public float ZoneAngleMax { get; private set; }
         /// <summary>How far from the skin surface (metres) still counts as touching.</summary>
         public const float ContactTolerance = 0.025f;
 
-        /// <summary>Fits two landmarks and infers the rear-outside target from the learner's orientation.</summary>
-        public string Calibrate(Vector3 shoulderTouch, Vector3 elbowCrease, Vector3 torsoForward, Vector3? wrist)
+        /// <summary>Estimates the centre line when only controller and headset tracking are available.</summary>
+        internal string CalibrateFromTouches(Vector3 shoulderTouch, Vector3 elbowCrease, Vector3 torsoForward, Vector3 wrist)
         {
-            valid = false;
             var touchedAxis = elbowCrease - shoulderTouch;
-            var towardCrease = wrist.HasValue
-                ? Vector3.ProjectOnPlane(wrist.Value - elbowCrease, touchedAxis)
-                : Vector3.zero;
+            var towardCrease = Vector3.ProjectOnPlane(wrist - elbowCrease, touchedAxis);
             // A slightly bent forearm points toward the crease. Use torso forward when
             // the forearm is too straight, or its wrist position is unavailable.
             if (towardCrease.sqrMagnitude < 0.0025f)
                 towardCrease = Vector3.ProjectOnPlane(torsoForward, touchedAxis);
 
-            shoulder = shoulderTouch;
-            elbow = elbowCrease - towardCrease.normalized * k_ElbowCreaseOffset;
-            var upperArm = elbow - shoulder;
+            var elbowCentre = elbowCrease - towardCrease.normalized * k_ElbowCreaseOffset;
+            return CalibrateAxis(shoulderTouch, elbowCentre, torsoForward);
+        }
+
+        /// <summary>Fits the direction and endpoints of the centre line before measuring the surface.</summary>
+        internal string CalibrateAxis(Vector3 shoulderCentre, Vector3 elbowCentre, Vector3 torsoForward)
+        {
+            valid = false;
+            var upperArm = elbowCentre - shoulderCentre;
+            if (upperArm.sqrMagnitude < 0.15f * 0.15f || upperArm.sqrMagnitude > 0.5f * 0.5f)
+                return "Check the shoulder and elbow touches. Press B to restart if needed.";
+
             var torsoLeft = Vector3.Cross(torsoForward, Vector3.up);
             var rear = Vector3.ProjectOnPlane(-torsoForward, upperArm).normalized;
             var outer = Vector3.ProjectOnPlane(torsoLeft, upperArm).normalized;
             if (rear.sqrMagnitude < 0.01f || outer.sqrMagnitude < 0.01f || Mathf.Abs(Vector3.Dot(rear, outer)) > 0.85f)
                 return "Rest your upper arm at your side and record the elbow crease again.";
 
-            var targetDirection = (rear + outer).normalized;
-            back = shoulder + upperArm * 0.5f + targetDirection * radius;
-            var error = Build(torsoLeft);
-            if (error != null)
-                return error;
-
-            // These limits are in arm coordinates, so they follow upper-arm roll.
-            ZoneAngleMin = Mathf.Max(-k_ZoneHalfAngle, AngleOf(rear) - k_SideMargin);
-            ZoneAngleMax = Mathf.Min(k_ZoneHalfAngle, AngleOf(outer));
+            UpdateFrame(shoulderCentre, elbowCentre, (rear + outer).normalized, outer);
+            m_FrontAngle = AngleOf(-rear);
             return null;
         }
 
-        /// <summary>Builds the frame. <paramref name="outwardHint"/> points away from the body (to the learner's left for the left arm).</summary>
-        public string Build(Vector3 outwardHint)
+        internal void UpdateFrame(Vector3 shoulderCentre, Vector3 elbowCentre, Vector3 backReference, Vector3 outwardHint)
         {
-            valid = false;
+            shoulder = shoulderCentre;
+            elbow = elbowCentre;
             var se = elbow - shoulder;
             length = se.magnitude;
-            if (length < 0.15f || length > 0.5f)
-                return $"The shoulder and elbow points are {length * 100f:0} cm apart. Check both landmarks and press B to restart.";
             axis = se / length;
-
-            var radial = Vector3.ProjectOnPlane(back - shoulder, axis);
-            if (radial.magnitude < 0.005f)
-                return "Rest your upper arm at your side and check the two calibration points.";
-            backDir = radial.normalized;
-
-            float tBack = Vector3.Dot(back - shoulder, axis) / length;
-            if (tBack < 0.1f || tBack > 0.95f)
-                return "Rest your upper arm at your side and check the two calibration points.";
-
-            // Keep the centre line one radius inside the fitted skin point.
-            centreAtShoulder = shoulder + Vector3.Project(back - shoulder, backDir) - backDir * radius;
+            backDir = Vector3.ProjectOnPlane(backReference, axis).normalized;
             outDir = Vector3.Cross(axis, backDir).normalized;
             if (Vector3.Dot(outDir, outwardHint) < 0f)
                 outDir = -outDir;
+        }
+
+        internal string CalibrateSurface(Vector3 touch)
+        {
+            var offset = touch - shoulder;
+            float t = Vector3.Dot(offset, axis) / length;
+            if (t < 0.25f || t > 0.75f)
+                return "Touch the front at the middle point of the upper arm, halfway between your shoulder and elbow.";
+
+            var radial = touch - CentreAt(t);
+            float measuredRadius = radial.magnitude;
+            if (measuredRadius < 0.02f || measuredRadius > 0.12f)
+                return "Touch the skin lightly at the middle point on the front of your upper arm.";
+
+            float frontOffset = Mathf.DeltaAngle(m_FrontAngle, AngleOf(radial));
+            if (Mathf.Abs(frontOffset) > k_FrontTouchTolerance)
+                return "Touch the front of your upper arm, above the elbow crease.";
+
+            // Zero is halfway between rear and outside. Use the front touch to refine the angle,
+            // while keeping the zone inside that rear-outside sector.
+            float angle = Mathf.Clamp(frontOffset, -k_MaxSiteAngleAdjustment, k_MaxSiteAngleAdjustment);
+            float halfAngle = k_ZoneHalfAngle - Mathf.Abs(angle);
+            float halfLength = Mathf.Min(k_ZoneHalfLength, Mathf.Min(t - 0.1f, 0.9f - t));
+            radius = measuredRadius;
+            ZoneTMin = t - halfLength;
+            ZoneTMax = t + halfLength;
+            ZoneAngleMin = angle - halfAngle;
+            ZoneAngleMax = angle + halfAngle;
             valid = true;
             return null;
         }
 
-        public Vector3 CentreAt(float t) => centreAtShoulder + axis * (t * length);
+        public Vector3 CentreAt(float t) => shoulder + axis * (t * length);
 
         /// <summary>Signed degrees from the back direction toward the outside of the arm.</summary>
         public float AngleOf(Vector3 radialDir) =>
@@ -118,7 +131,7 @@ namespace T1DCGM
         public Placement Locate(Vector3 point)
         {
             var p = new Placement();
-            var rel = point - centreAtShoulder;
+            var rel = point - shoulder;
             p.t = Vector3.Dot(rel, axis) / length;
             var radial = Vector3.ProjectOnPlane(rel, axis);
             p.distanceFromCentre = radial.magnitude;
@@ -126,7 +139,10 @@ namespace T1DCGM
             p.angle = AngleOf(p.normal);
             p.surfaceGap = p.distanceFromCentre - radius;
             p.touching = Mathf.Abs(p.surfaceGap) <= ContactTolerance && p.t > -0.1f && p.t < 1.1f;
-            p.inZone = p.t >= ZoneTMin && p.t <= ZoneTMax && p.angle >= ZoneAngleMin && p.angle <= ZoneAngleMax;
+            float zoneAngle = (ZoneAngleMin + ZoneAngleMax) * 0.5f;
+            float zoneHalfAngle = (ZoneAngleMax - ZoneAngleMin) * 0.5f;
+            p.inZone = p.t >= ZoneTMin && p.t <= ZoneTMax &&
+                Mathf.Abs(Mathf.DeltaAngle(zoneAngle, p.angle)) <= zoneHalfAngle;
             return p;
         }
 

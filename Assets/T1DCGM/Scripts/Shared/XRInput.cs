@@ -24,6 +24,13 @@ namespace T1DCGM
                 device.SendHapticImpulse(0u, Mathf.Clamp01(amplitude), seconds);
         }
 
+        public static void StopHaptics(XRNode node)
+        {
+            InputDevice device = InputDevices.GetDeviceAtXRNode(node);
+            if (device.isValid)
+                device.StopHaptics();
+        }
+
         /// <summary>True when the Input System reports both position and rotation tracking.</summary>
         public static bool IsPoseTracked(TrackedDevice device)
         {

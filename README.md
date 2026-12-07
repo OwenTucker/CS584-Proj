@@ -14,15 +14,20 @@ One scene, a cafeteria (`Assets/T1DCGM/Scenes/Lunch.unity`):
   - Intro: what a CGM is (a glucose reading every 5 minutes) and why you put it on before lunch.
   - For the arm steps the cafeteria fades to **passthrough**, so you see your real room and arm; it fades back to the
     cafeteria for the result. Without passthrough you stay in the cafeteria and your arm is shown as a blue sleeve.
-  - Press **A** to start calibration. Touch the top of your left shoulder, then bend your elbow slightly and touch
-    the crease on the inside of the bend. Press **A** at each point. The app estimates the back-outside target from
-    these two touches. Quest body tracking moves the sleeve and target with your arm.
-  - Clean the site with an alcohol wipe, pick up a one-piece applicator (it keeps the angle you grab it at; hold left
-    GRIP near it and twist your left hand to turn it), press it flat onto the back of your real arm (TRIGGER clicks it
-    in, no waiting), pull away. Scored on site, flatness and site rotation.
+  - Press **A** to start calibration. Keep your left elbow slightly bent and your upper arm at your side for all
+    three touches. Touch the top of your left shoulder, the crease inside your elbow, and the front at the middle
+    point of the upper arm. Press **A** at each point. The last touch estimates sleeve diameter and locates the
+    green target at the same height, around the outer side toward the back. Quest body tracking moves the sleeve
+    and target with your arm.
+  - Point at the wheel on the calibration figure or left-side mirror, hold **GRIP**, and drag sideways to turn the view.
+  - Clean the site with the alcohol wipe, then hold the applicator flat on the outer side of your upper arm, toward
+    the back. In Guided and Haptics Only, a steady vibration in the hand carrying the applicator means it is ready.
+    Pull that hand's trigger, then pull away. Scored on site, flatness and site rotation.
   - Guidance tiers: Guided (virtual sleeve, green zone, first-person forearm and left-side mirror with the held tool, haptics),
     Haptics only, No help. Teleporting is locked until the CGM is on (moving would move the calibrated arm).
-  - A on the result starts lunch. The warm-up hour is skipped: the CGM reads straight away.
+  - **BACK TO LOBBY** below the board exits the current CGM trial and returns to the cafeteria welcome screen.
+  - Select **GO EAT LUNCH** on the result or press **A** to start lunch. The warm-up hour is skipped: the CGM reads
+    straight away.
 - **Lunch at the buffet**, with your CGM: its reading is on your **left wrist** (top of the left controller) and every
   meal's CGM trace starts from it.
   - A tablet floating in front of you gives short illustrated pages (poke NEXT / BACK, or press A / B). When the
@@ -36,7 +41,8 @@ One scene, a cafeteria (`Assets/T1DCGM/Scenes/Lunch.unity`):
     one. The blue RESTART button at every station starts that activity again.
   - Every answer shows bars for what you counted and what you ate, whether glucose goes high or low, and the CGM
     trace over 4 hours (REPLAY); the wrist reader follows the trace. The end screen charts every meal with a star
-    score. No insulin doses are shown. PLAY AGAIN starts lunch over with new servings and targets (the CGM stays on).
+    score. No insulin doses are shown. **PLAY AGAIN** starts lunch over with the CGM on. **RESTART DEMO** starts a
+    new run at the CGM welcome screen and saves subsequent results in a new study log.
 - **User-study logging.** Set the participant ID on the **Study Settings** object before pressing Play. Every event
   (CGM attempts with the placement, each guess and plate, timings, the random servings and targets) is written to
   `Application.persistentDataPath/StudyLogs/<participant>_VR_<time>.csv`; the path is printed in the Console.
@@ -48,8 +54,10 @@ One scene, a cafeteria (`Assets/T1DCGM/Scenes/Lunch.unity`):
 - Font: Atkinson Hyperlegible (Braille Institute, SIL Open Font License) in `Assets/T1DCGM/FontSources`; Inter is
   the fallback for symbols.
 
-Use **GRIP** to pick up tools and **TRIGGER** to press the applicator. **A** continues or records a touch.
-**B** starts or restarts two-touch calibration during the CGM lesson, or goes back at lunch.
+Use either **GRIP** near the wipe or applicator to hold it where you picked it up. Grip with the other hand too to
+turn it or pass it between hands. When you let go with both hands, the tool returns to the desk. **A** continues or
+records a touch.
+**B** starts or restarts three-touch calibration during the CGM lesson, or goes back at lunch.
 Use left **Y** to switch passthrough during the arm steps, the thumbstick to teleport once lunch starts,
 and the controller to poke 3D buttons.
 

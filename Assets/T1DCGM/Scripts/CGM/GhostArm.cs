@@ -35,7 +35,7 @@ namespace T1DCGM
             m_Arm = arm;
             FollowArm(arm);
             m_Sleeve = Part("Sleeve", TubePatch(arm, -0.05f, 1.05f, -180f, 180f, arm.radius, 24, 6), sleeveMaterial);
-            m_Zone = Part("Allowed Zone", TubePatch(arm, ArmModel.ZoneTMin, ArmModel.ZoneTMax, arm.ZoneAngleMin,
+            m_Zone = Part("Allowed Zone", TubePatch(arm, arm.ZoneTMin, arm.ZoneTMax, arm.ZoneAngleMin,
                 arm.ZoneAngleMax, arm.radius + 0.001f, 12, 8), zoneMaterial);
 
             foreach (var site in oldSites)
@@ -62,7 +62,7 @@ namespace T1DCGM
 
         public void FollowArm(ArmModel arm)
         {
-            transform.SetPositionAndRotation(arm.centreAtShoulder, Quaternion.LookRotation(arm.backDir, arm.axis));
+            transform.SetPositionAndRotation(arm.shoulder, Quaternion.LookRotation(arm.backDir, arm.axis));
         }
 
         public void FollowForearm(Vector3 elbow, Vector3 wrist, bool visible)

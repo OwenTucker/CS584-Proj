@@ -6,14 +6,14 @@ namespace T1DCGM
     internal sealed class UpperArmEstimator
     {
         float m_UpperLength, m_ForearmLength;
-        Vector3 m_ShoulderFromHead, m_AxisInArm, m_SkinInArm, m_OutwardInArm;
+        Vector3 m_ShoulderFromHead, m_AxisInArm, m_BackInArm, m_OutwardInArm;
         Quaternion m_Heading;
         public Vector3 TorsoForward => m_Heading * Vector3.forward;
 
         public string Calibrate(ArmModel arm, Pose head, Vector3 wrist, Vector3 forward, Vector3 shoulder, Vector3 elbowCrease)
         {
             m_Heading = Quaternion.LookRotation(forward);
-            var error = arm.Calibrate(shoulder, elbowCrease, forward, wrist);
+            var error = arm.CalibrateFromTouches(shoulder, elbowCrease, forward, wrist);
             if (error != null)
                 return error;
 
@@ -26,7 +26,7 @@ namespace T1DCGM
             var rotation = Solve(wrist - arm.shoulder);
             var inverse = Quaternion.Inverse(rotation);
             m_AxisInArm = inverse * arm.axis;
-            m_SkinInArm = inverse * (arm.back - arm.shoulder);
+            m_BackInArm = inverse * arm.backDir;
             m_OutwardInArm = inverse * arm.outDir;
             return null;
         }
@@ -39,10 +39,9 @@ namespace T1DCGM
                 return false;
 
             var rotation = Solve(reach);
-            arm.shoulder = shoulder;
-            arm.elbow = shoulder + rotation * m_AxisInArm * m_UpperLength;
-            arm.back = shoulder + rotation * m_SkinInArm;
-            return arm.Build(rotation * m_OutwardInArm) == null;
+            arm.UpdateFrame(shoulder, shoulder + rotation * m_AxisInArm * m_UpperLength,
+                rotation * m_BackInArm, rotation * m_OutwardInArm);
+            return true;
         }
 
         Quaternion Solve(Vector3 reach)

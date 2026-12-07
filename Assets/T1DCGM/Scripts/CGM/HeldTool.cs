@@ -3,14 +3,8 @@ using UnityEngine;
 namespace T1DCGM
 {
     /// <summary>
-    /// A tool picked up with GRIP that follows the controller tip.
-    /// By default it snaps so the tool's <see cref="face"/> sits on the tip, with the face's -Y (pointing out of the face)
-    /// along the controller's forward direction: the part of the real controller that touches the skin is where the
-    /// virtual tool touches it.
-    /// With <see cref="keepGrabAngle"/>, the tool instead keeps the angle it had relative to the hand when it was picked
-    /// up (its face still sits on the tip), so it can be held however is comfortable, and a second hand can turn it
-    /// (<see cref="BeginTwist"/>).
-    /// Release GRIP to put it back where it started.
+    /// The first grip carries the tool at the pose it was picked up in. A second grip steers it
+    /// around the first grip. Either hand can let go, and the last release returns the tool to the desk.
     /// </summary>
     public class HeldTool : MonoBehaviour
     {
@@ -18,22 +12,22 @@ namespace T1DCGM
         public Transform face;
         public float pickupRadius = 0.12f;
         public string displayName = "tool";
-        [Tooltip("Keep the angle the tool had relative to the controller when grabbed, instead of snapping the face forward.")]
-        public bool keepGrabAngle;
+
+        const float k_MinGripSeparation = 0.025f;
 
         Vector3 m_HomePosition;
         Quaternion m_HomeRotation;
         Transform m_HomeParent;
-        Transform m_Controller;
-        Vector3 m_TipOffset;
+        Vector3 m_CarryingGripOffset;
+        Vector3 m_GrabOffset;
         Quaternion m_GrabRotation;
-        Transform m_Twister;
-        Quaternion m_TwistStart;
+        Transform m_SecondHand;
+        Vector3 m_SecondGripOffset;
+        Vector3 m_LastGripDirection;
+        Quaternion m_Turn;
 
-        public bool held => m_Controller != null;
-        public bool twisting => m_Twister != null;
-        /// <summary>World centre of the tool (its collider's middle).</summary>
-        public Vector3 Centre => ClosestPoint();
+        public Transform CarryingHand { get; private set; }
+        public bool held => CarryingHand != null;
 
         void Awake()
         {
@@ -42,50 +36,85 @@ namespace T1DCGM
             m_HomeRotation = transform.localRotation;
         }
 
-        public bool InReach(Vector3 tip) => Vector3.Distance(tip, ClosestPoint()) <= pickupRadius;
-
-        Vector3 ClosestPoint()
+        Vector3 GripCentre()
         {
             var col = GetComponentInChildren<Collider>();
+            // Both lesson props use boxes. Read their centres from the current poses, even between physics updates.
+            if (col is BoxCollider box)
+                return box.transform.TransformPoint(box.center);
             return col != null ? col.bounds.center : transform.position;
         }
 
-        public void Grab(Transform controller, Vector3 tipOffset)
+        public bool TryGrip(Transform controller, Vector3 gripOffset)
         {
-            m_Controller = controller;
-            m_TipOffset = tipOffset;
+            if (controller == null || controller == CarryingHand || m_SecondHand != null)
+                return false;
+
+            Follow();
+            if (Vector3.Distance(controller.TransformPoint(gripOffset), GripCentre()) > pickupRadius)
+                return false;
+
+            if (held)
+            {
+                m_SecondHand = controller;
+                m_SecondGripOffset = gripOffset;
+                m_LastGripDirection = GripDirection();
+            }
+            else
+            {
+                SetCarryingHand(controller, gripOffset);
+            }
+            return true;
+        }
+
+        public bool ReleaseGrip(Transform controller)
+        {
+            if (controller == null || (controller != CarryingHand && controller != m_SecondHand))
+                return false;
+
+            if (m_SecondHand == null)
+            {
+                Release();
+                return true;
+            }
+
+            Follow();
+            // Save the current tool pose relative to the remaining hand before dropping the second grip.
+            if (controller == CarryingHand)
+                SetCarryingHand(m_SecondHand, m_SecondGripOffset);
+            else
+                SetCarryingHand(CarryingHand, m_CarryingGripOffset);
+            return true;
+        }
+
+        void SetCarryingHand(Transform controller, Vector3 gripOffset)
+        {
+            CarryingHand = controller;
+            m_CarryingGripOffset = gripOffset;
+            m_GrabOffset = controller.InverseTransformPoint(transform.position) - gripOffset;
             m_GrabRotation = Quaternion.Inverse(controller.rotation) * transform.rotation;
-        }
-
-        /// <summary>
-        /// Second hand takes hold (only with <see cref="keepGrabAngle"/>): turning <paramref name="otherHand"/> turns the
-        /// tool around its contact face, while the first hand keeps carrying it.
-        /// </summary>
-        public void BeginTwist(Transform otherHand)
-        {
-            if (!held || !keepGrabAngle || otherHand == null)
-                return;
-            m_Twister = otherHand;
-            m_TwistStart = otherHand.rotation;
-        }
-
-        /// <summary>Second hand lets go: the new angle stays.</summary>
-        public void EndTwist()
-        {
-            if (m_Twister == null)
-                return;
-            if (m_Controller != null)
-                m_GrabRotation = Quaternion.Inverse(m_Controller.rotation) * transform.rotation;
-            m_Twister = null;
+            m_SecondHand = null;
+            m_LastGripDirection = Vector3.zero;
+            m_Turn = Quaternion.identity;
         }
 
         public void Release()
         {
-            m_Twister = null;
-            m_Controller = null;
+            m_SecondHand = null;
+            CarryingHand = null;
             transform.SetParent(m_HomeParent, false);
             transform.localPosition = m_HomePosition;
             transform.localRotation = m_HomeRotation;
+        }
+
+        Vector3 GripDirection()
+        {
+            var primary = CarryingHand.TransformPoint(m_CarryingGripOffset);
+            var secondary = m_SecondHand.TransformPoint(m_SecondGripOffset);
+            var betweenHands = secondary - primary;
+            return betweenHands.sqrMagnitude < k_MinGripSeparation * k_MinGripSeparation
+                ? Vector3.zero
+                : CarryingHand.InverseTransformDirection(betweenHands.normalized);
         }
 
         void OnEnable() => Application.onBeforeRender += Follow;
@@ -96,26 +125,22 @@ namespace T1DCGM
 
         void Follow()
         {
-            if (m_Controller == null || face == null)
+            if (!held)
                 return;
 
-            var tip = m_Controller.TransformPoint(m_TipOffset);
-            if (keepGrabAngle)
+            if (m_SecondHand != null)
             {
-                // Keep the grab angle and align the tool face with the calibrated controller tip.
-                var rotation = m_Controller.rotation * m_GrabRotation;
-                if (m_Twister != null)
-                    rotation = m_Twister.rotation * Quaternion.Inverse(m_TwistStart) * rotation; // add the second hand's turn
-                transform.rotation = rotation;
-                transform.position += tip - face.position;
-                return;
+                // Nearly overlapping grips cannot define a stable direction. Keep the last turn
+                // until the hands separate, then use that new direction as the next reference.
+                var direction = GripDirection();
+                if (m_LastGripDirection != Vector3.zero && direction != Vector3.zero)
+                    m_Turn = (Quaternion.FromToRotation(m_LastGripDirection, direction) * m_Turn).normalized;
+                m_LastGripDirection = direction;
             }
 
-            // Rotation that sends the face's out-direction (-Y) to the controller's forward.
-            var faceRotLocal = Quaternion.Inverse(transform.rotation) * face.rotation;
-            var targetFaceRot = m_Controller.rotation * Quaternion.FromToRotation(Vector3.down, Vector3.forward);
-            transform.rotation = targetFaceRot * Quaternion.Inverse(faceRotLocal);
-            transform.position += tip - face.position;
+            transform.SetPositionAndRotation(
+                CarryingHand.TransformPoint(m_CarryingGripOffset + m_Turn * m_GrabOffset),
+                CarryingHand.rotation * m_Turn * m_GrabRotation);
         }
 
         /// <summary>World direction pointing out of the face (into the skin when applied).</summary>

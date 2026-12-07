@@ -8,6 +8,7 @@ namespace T1DCGM
     {
         public Camera mirrorCamera;
         public Renderer display;
+        public RotationWheel wheel;
         public Transform mannequin, torso, leftShoulder, rightShoulder, leftHand, rightUpperArm, rightForearm, rightHand;
         public Transform applicatorView, wipeView;
         public GhostArm sleeve;
@@ -122,6 +123,8 @@ namespace T1DCGM
             across = Vector3.Cross(Vector3.up, forward);
             var target = centre - Vector3.up * 0.20f - across * 0.04f;
             var offset = -forward * 0.72f - across * 1.20f + Vector3.up * 0.16f;
+            // Orbit the camera so the tracked mannequin, tool, and skin markings turn together in the display.
+            if (wheel != null) offset = Quaternion.AngleAxis(-wheel.Angle, Vector3.up) * offset;
             mirrorCamera.transform.SetPositionAndRotation(target + offset, Quaternion.LookRotation(-offset, Vector3.up));
         }
 

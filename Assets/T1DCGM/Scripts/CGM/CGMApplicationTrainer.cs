@@ -14,13 +14,13 @@ namespace T1DCGM
     /// <summary>Steps of the CGM application. Explicit values: serialized in scenes.</summary>
     public enum CgmStep
     {
-        Intro = 0, CalibShoulder = 1, CalibElbow = 2,
+        Intro = 0, CalibShoulder = 1, CalibElbow = 2, CalibMiddleArm = 3,
         Clean = 4, PickUp = 5, Place = 6, Hold = 7, Remove = 8, Result = 9,
     }
 
     /// <summary>
     /// The pre-meal CGM habit, at a table in the cafeteria: intro, arm calibration, cleaning the site,
-    /// applying a one-piece (press-down) applicator to the back of the real upper arm, then a score. The arm steps run in
+    /// applying a one-piece (press-down) applicator to the rear-outside of the upper arm, then a score. The arm steps run in
     /// passthrough (the real room and arm), the rest in the cafeteria. A on the result starts lunch, whose glucose
     /// readings come from this sensor. Guidance fades over attempts: Guided (sleeve, zone, mirror, haptics), Haptics only,
     /// No help.
@@ -35,10 +35,7 @@ namespace T1DCGM
         public Camera xrCamera;
         public Transform trackingSpace;
         public Transform rightController;
-        [Tooltip("Second hand that can turn the applicator (hold left GRIP near it).")]
         public Transform leftController;
-        [Tooltip("How close (metres) the left controller must be to the applicator to take hold of it.")]
-        public float twistReach = 0.25f;
         public GhostArm ghost;
         public ArmMirror mirror;
         public HeldTool wipe;
@@ -50,10 +47,11 @@ namespace T1DCGM
         public Mesh sensorMesh;
         public GameObject tierButtons;
         public PressButton3D guidedButton, hapticsButton, noHelpButton;
+        public PressButton3D lobbyButton, lunchButton;
         public AudioSource audioSource;
 
         [Header("Lunch")]
-        [Tooltip("Started with A once the CGM is on; its glucose readings come from this sensor.")]
+        [Tooltip("Started from the CGM result; its glucose readings come from this sensor.")]
         public LunchQuizManager lunch;
         [Tooltip("Fades between the cafeteria and passthrough (the real room and arm) for the arm steps.")]
         public RoomPassthrough room;
@@ -80,15 +78,16 @@ namespace T1DCGM
         public CgmStep step = CgmStep.Intro;
 
         readonly ArmModel m_Arm = new ArmModel();
-        InputAction m_Confirm, m_Grip, m_LeftGrip, m_Trigger, m_Recenter, m_Recalibrate;
+        InputAction m_Confirm, m_Grip, m_LeftGrip, m_Trigger, m_LeftTrigger, m_Recenter, m_Recalibrate;
         Transform m_Tip;
         HeldTool m_Held;
         float m_CleanTime, m_NextBuzz;
+        float m_NextPlacementHaptic;
+        XRNode? m_PlacementHapticHand;
         Vector3 m_LastToolPos;
         Vector3 m_PressPoint;
         Placement m_PressPlacement;
         float m_PressTilt;
-        bool m_WasGood;
         bool m_RecordCalibrationTouch;
         Vector3 m_CalibrationShoulder;
         Vector3 m_CalibrationForward;
@@ -97,21 +96,26 @@ namespace T1DCGM
         QuestBodyTracking m_BodyTracking;
         bool m_UsesBodyTracking;
         bool m_ArmTracked;
-        bool m_PressRequested;
+        Transform m_PressController;
         int m_Attempts;
         GameObject m_AppliedSensor;
         List<Vector2> m_OldSites = new List<Vector2>();
         bool m_Passthrough = true;
         string m_PassthroughNote = "";
         bool m_LunchStarted;
+        GuidanceTier m_StartingTier;
         float m_AttemptStart;
 
         static readonly Color k_Yellow = new Color(1f, 0.84f, 0.25f);
+        const float k_PlacementHapticAmplitude = 0.25f;
+        const float k_PlacementHapticDuration = 0.18f;
+        const float k_PlacementHapticRefresh = 0.10f;
 
         // ------------------------------------------------------------------ lifecycle
 
         void Awake()
         {
+            m_StartingTier = tier;
             if (xrCamera == null) xrCamera = Camera.main;
             if (rightController == null) rightController = XRInput.FindByName("Right Controller");
             if (leftController == null) leftController = XRInput.FindByName("Left Controller");
@@ -121,12 +125,15 @@ namespace T1DCGM
             m_Grip = XRInput.Button("Grip", "<XRController>{RightHand}/gripButton", "<Keyboard>/g");
             m_LeftGrip = XRInput.Button("Left grip", "<XRController>{LeftHand}/gripButton", "<Keyboard>/h");
             m_Trigger = XRInput.Button("Press", "<XRController>{RightHand}/triggerButton", "<Keyboard>/t");
+            m_LeftTrigger = XRInput.Button("Left press", "<XRController>{LeftHand}/triggerButton");
             m_Recenter = XRInput.Button("Recenter", "<XRController>{LeftHand}/primaryButton", "<Keyboard>/r");
             m_Recalibrate = XRInput.Button("Recalibrate", "<XRController>{RightHand}/secondaryButton", "<Keyboard>/backspace");
 
             if (guidedButton != null) guidedButton.onPressed.AddListener(() => Retry(GuidanceTier.Guided));
             if (hapticsButton != null) hapticsButton.onPressed.AddListener(() => Retry(GuidanceTier.HapticsOnly));
             if (noHelpButton != null) noHelpButton.onPressed.AddListener(() => Retry(GuidanceTier.NoHelp));
+            if (lobbyButton != null) lobbyButton.onPressed.AddListener(ReturnToLobby);
+            if (lunchButton != null) lunchButton.onPressed.AddListener(StartLunch);
         }
 
         void OnEnable()
@@ -138,6 +145,7 @@ namespace T1DCGM
             m_LeftGrip.performed += OnLeftGripDown;
             m_LeftGrip.canceled += OnLeftGripUp;
             m_Trigger.performed += OnTrigger;
+            m_LeftTrigger.performed += OnLeftTrigger;
             m_Recenter.performed += OnRecenter;
             m_Recalibrate.performed += OnRecalibrate;
         }
@@ -145,13 +153,15 @@ namespace T1DCGM
         void OnDisable()
         {
             m_RecordCalibrationTouch = false;
-            m_PressRequested = false;
+            m_PressController = null;
+            ReleaseHeld();
             m_Confirm.performed -= OnConfirm;
             m_Grip.performed -= OnGripDown;
             m_Grip.canceled -= OnGripUp;
             m_LeftGrip.performed -= OnLeftGripDown;
             m_LeftGrip.canceled -= OnLeftGripUp;
             m_Trigger.performed -= OnTrigger;
+            m_LeftTrigger.performed -= OnLeftTrigger;
             m_Recenter.performed -= OnRecenter;
             m_Recalibrate.performed -= OnRecalibrate;
             foreach (var a in Actions) a.Disable();
@@ -162,7 +172,7 @@ namespace T1DCGM
             foreach (var a in Actions) a?.Dispose();
         }
 
-        IEnumerable<InputAction> Actions => new[] { m_Confirm, m_Grip, m_LeftGrip, m_Trigger, m_Recenter, m_Recalibrate };
+        IEnumerable<InputAction> Actions => new[] { m_Confirm, m_Grip, m_LeftGrip, m_Trigger, m_LeftTrigger, m_Recenter, m_Recalibrate };
 
         void Start()
         {
@@ -195,6 +205,7 @@ namespace T1DCGM
                     break;
                 case CgmStep.CalibShoulder:
                 case CgmStep.CalibElbow:
+                case CgmStep.CalibMiddleArm:
                     // Read the rig after the Input System finishes updating all of its tracked poses.
                     m_RecordCalibrationTouch = true;
                     break;
@@ -204,38 +215,63 @@ namespace T1DCGM
             }
         }
 
-        void OnGripDown(InputAction.CallbackContext _)
-        {
-            if (m_Held != null)
-                return;
-            var tip = TipPosition;
-            if (step == CgmStep.Clean && wipe != null && wipe.gameObject.activeInHierarchy && wipe.InReach(tip))
-                Hold(wipe);
-            else if ((step == CgmStep.PickUp || step == CgmStep.Place) && applicator != null && applicator.InReach(tip))
-                Hold(applicator);
-        }
+        void OnGripDown(InputAction.CallbackContext _) => GripTool(rightController, XRNode.RightHand);
+        void OnLeftGripDown(InputAction.CallbackContext _) => GripTool(leftController, XRNode.LeftHand);
 
-        void Hold(HeldTool tool)
+        void GripTool(Transform controller, XRNode hand)
         {
+            var tool = m_Held;
+            if (tool == null)
+            {
+                tool = step switch
+                {
+                    CgmStep.Clean => wipe,
+                    CgmStep.PickUp or CgmStep.Place => applicator,
+                    _ => null,
+                };
+            }
+            if (tool == null || !tool.gameObject.activeInHierarchy || !tool.TryGrip(controller, tipOffset))
+                return;
+
             m_Held = tool;
-            tool.Grab(rightController, tipOffset);
-            m_LastToolPos = ghost.transform.InverseTransformPoint(tool.FacePosition);
-            XRInput.Haptic(XRNode.RightHand, 0.3f, 0.05f);
+            if (tool == wipe)
+            {
+                m_LastToolPos = ghost.transform.InverseTransformPoint(tool.FacePosition);
+                XRInput.Haptic(hand, 0.3f, 0.05f);
+            }
             Play(ToneLibrary.Click());
             if (tool == applicator && step == CgmStep.PickUp)
                 Enter(CgmStep.Place);
         }
 
-        void OnGripUp(InputAction.CallbackContext _)
+        void OnGripUp(InputAction.CallbackContext _) => ReleaseTool(rightController);
+        void OnLeftGripUp(InputAction.CallbackContext _) => ReleaseTool(leftController);
+
+        void ReleaseTool(Transform controller)
         {
-            if (m_Held == null)
-                return;
             var tool = m_Held;
+            if (tool == null)
+                return;
+
+            bool wasCarrying = tool.CarryingHand == controller;
+            if (!tool.ReleaseGrip(controller))
+                return;
+            if (tool == applicator && wasCarrying)
+                StopPlacementHaptic();
+
+            if (m_PressController == controller)
+                m_PressController = null;
+            if (tool.held)
+            {
+                if (tool == wipe)
+                    m_LastToolPos = ghost.transform.InverseTransformPoint(tool.FacePosition);
+                return;
+            }
+
             m_Held = null;
-            tool.Release();
             if (tool == applicator && step == CgmStep.Place)
             {
-                board.ShowFeedback("Dropped. GRIP to pick it up again.", FeedbackKind.Info);
+                board.ShowFeedback("Applicator returned to the desk.", FeedbackKind.Info);
                 Enter(CgmStep.PickUp);
             }
             else if (tool == applicator && step == CgmStep.Remove)
@@ -245,30 +281,17 @@ namespace T1DCGM
             }
         }
 
-        // Two hands: while the right hand holds the applicator, left GRIP near it lets the left hand turn it.
-        void OnLeftGripDown(InputAction.CallbackContext _)
+        void OnTrigger(InputAction.CallbackContext context) =>
+            RequestPress(context.control.device is Keyboard ? m_Held?.CarryingHand : rightController);
+        void OnLeftTrigger(InputAction.CallbackContext _) => RequestPress(leftController);
+
+        void RequestPress(Transform controller)
         {
-            if (m_Held != applicator || step != CgmStep.Place || leftController == null)
-                return;
-            if (Vector3.Distance(leftController.position, applicator.Centre) > twistReach)
-                return;
-            applicator.BeginTwist(leftController);
-            XRInput.Haptic(XRNode.LeftHand, 0.3f, 0.05f);
+            if (CanPress(controller)) m_PressController = controller;
         }
 
-        void OnLeftGripUp(InputAction.CallbackContext _)
-        {
-            if (applicator != null && applicator.twisting)
-                applicator.EndTwist();
-        }
-
-        void OnTrigger(InputAction.CallbackContext _)
-        {
-            if (step != CgmStep.Place || m_Held != applicator)
-                return;
-
-            m_PressRequested = true;
-        }
+        bool CanPress(Transform controller) => controller != null && step == CgmStep.Place &&
+            m_Held != null && m_Held == applicator && m_Held.CarryingHand == controller;
 
         void PressApplicator()
         {
@@ -283,7 +306,6 @@ namespace T1DCGM
             m_PressTilt = Vector3.Angle(applicator.FaceDirection, -p.normal);
             m_PressPoint = ghost.transform.InverseTransformPoint(applicator.FacePosition);
             // One click and the sensor is in, like the real one-piece applicators: no waiting.
-            XRInput.Haptic(XRNode.RightHand, 1f, 0.15f);
             Play(ToneLibrary.Click());
             board.ShowFeedback("Click! The sensor is in.", FeedbackKind.Success);
             Enter(CgmStep.Remove);
@@ -304,6 +326,18 @@ namespace T1DCGM
             BeginCalibration();
         }
 
+        void ReturnToLobby()
+        {
+            if (!isActiveAndEnabled || m_LunchStarted || step == CgmStep.Intro)
+                return;
+            ReleaseHeld();
+            ResetTools();
+            tier = m_StartingTier;
+            m_CleanTime = 0f;
+            board.ShowFeedback(string.Empty, FeedbackKind.Info);
+            Enter(CgmStep.Intro);
+        }
+
         Vector3 LearnerForward()
         {
             var forward = Vector3.ProjectOnPlane(xrCamera != null ? xrCamera.transform.forward : transform.forward, Vector3.up);
@@ -316,12 +350,15 @@ namespace T1DCGM
             if (m_CalibrationForward == Vector3.zero) m_CalibrationForward = Vector3.forward;
             if (mirror != null && xrCamera != null)
                 mirror.PlacePanel(xrCamera.transform, m_CalibrationForward);
+            if (mirror != null && mirror.wheel != null) mirror.wheel.ResetAngle();
+            if (calibrationGuide != null) calibrationGuide.ResetAngle();
             m_UsesBodyTracking = false;
             Enter(CgmStep.CalibShoulder);
         }
 
         void ReleaseHeld()
         {
+            StopPlacementHaptic();
             if (m_Held == null) return;
             m_Held.Release();
             m_Held = null;
@@ -343,6 +380,8 @@ namespace T1DCGM
 
         void RecordCalibrationTouch()
         {
+            if (calibrationGuide != null && calibrationGuide.IsTurning)
+                return;
             if (rightController == null || !XRInput.IsPoseTracked(XRController.rightHand))
             {
                 board.ShowFeedback("Bring your right controller into view and try this touch again.", FeedbackKind.Error);
@@ -354,57 +393,73 @@ namespace T1DCGM
             bool bodyAvailable = m_BodyTracking != null && m_BodyTracking.TryRead(trackingSpace, out body);
             if (step == CgmStep.CalibShoulder)
                 m_UsesBodyTracking = bodyAvailable;
-            if (m_UsesBodyTracking)
+            if (m_UsesBodyTracking && !bodyAvailable)
             {
-                if (!bodyAvailable)
-                {
-                    board.ShowFeedback("Bring your left arm into view and try this touch again.", FeedbackKind.Error);
-                    return;
-                }
-
-                var joint = body.LeftUpperArm;
-                touch = Quaternion.Inverse(joint.rotation) * (touch - joint.position);
+                board.ShowFeedback("Bring your left arm into view and try this touch again.", FeedbackKind.Error);
+                return;
             }
 
             if (step == CgmStep.CalibShoulder)
             {
-                m_CalibrationShoulder = touch;
+                m_CalibrationShoulder = m_UsesBodyTracking
+                    ? ToJointSpace(touch, body.LeftUpperArm) : touch;
                 XRInput.Haptic(XRNode.RightHand, 0.4f, 0.06f);
                 Enter(CgmStep.CalibElbow);
                 return;
             }
 
-            float upperLength = Vector3.Distance(m_CalibrationShoulder, touch);
-            if (upperLength < 0.15f || upperLength > 0.5f)
+            if (step == CgmStep.CalibElbow)
             {
-                board.ShowFeedback("Touch the crease inside your left elbow. Press B to redo the shoulder if needed.", FeedbackKind.Error);
+                string elbowError = FitElbow(touch, body);
+                if (elbowError != null)
+                {
+                    board.ShowFeedback(elbowError, FeedbackKind.Error);
+                    return;
+                }
+                XRInput.Haptic(XRNode.RightHand, 0.4f, 0.06f);
+                Enter(CgmStep.CalibMiddleArm);
                 return;
             }
 
-            string error;
-            if (m_UsesBodyTracking)
-                error = m_BodyFit.Calibrate(m_Arm, body, m_CalibrationShoulder, touch);
-            else
+            // Compare the surface touch with the centre line in the arm's pose at this touch.
+            bool tracked = m_UsesBodyTracking
+                ? m_BodyFit.Update(m_Arm, body, Time.deltaTime, true)
+                : TryReadArmInputs(out var head, out var wrist) && m_Estimator.UpdatePose(m_Arm, head, wrist);
+            if (!tracked)
             {
-                if (!TryReadArmInputs(out var head, out var wrist))
-                {
-                    board.ShowFeedback("Bring the left controller into view and try this touch again.", FeedbackKind.Error);
-                    return;
-                }
-                error = m_Estimator.Calibrate(m_Arm, head, wrist, m_CalibrationForward, m_CalibrationShoulder, touch);
+                board.ShowFeedback("Keep your left elbow slightly bent and in view, then try the front touch again.", FeedbackKind.Error);
+                return;
             }
+            string error = m_Arm.CalibrateSurface(touch);
             if (error != null)
             {
                 board.ShowFeedback(error, FeedbackKind.Error);
                 return;
             }
             m_ArmTracked = true;
-            Debug.Log(m_UsesBodyTracking ? "[T1D] CGM calibrated with Quest body tracking."
-                : "[T1D] CGM calibrated with the controller estimate. Upper-arm roll is unavailable.");
+            string source = m_UsesBodyTracking ? "Quest body tracking" : "the controller estimate";
+            Debug.Log($"[T1D] CGM calibrated with {source}. Fitted diameter: {m_Arm.radius * 200f:0.0} cm.");
             board.ShowFeedback(m_UsesBodyTracking ? "Arm calibrated. The target follows your upper arm."
-                : "Arm calibrated with controllers. Upper-arm twist may be off.", FeedbackKind.Success);
+                : "Arm calibrated with controllers. Sleeve size and twist are approximate.", FeedbackKind.Success);
             Play(ToneLibrary.Success());
             StartAttempt();
+        }
+
+        static Vector3 ToJointSpace(Vector3 point, Pose joint) =>
+            Quaternion.Inverse(joint.rotation) * (point - joint.position);
+
+        string FitElbow(Vector3 touch, UpperBodyPose body)
+        {
+            if (m_UsesBodyTracking) touch = ToJointSpace(touch, body.LeftUpperArm);
+            float upperLength = Vector3.Distance(m_CalibrationShoulder, touch);
+            if (upperLength < 0.15f || upperLength > 0.5f)
+                return "Touch the crease inside your left elbow. Press B to redo the shoulder if needed.";
+
+            if (m_UsesBodyTracking)
+                return m_BodyFit.Calibrate(m_Arm, body, m_CalibrationShoulder, touch);
+            if (!TryReadArmInputs(out var head, out var wrist))
+                return "Bring your left controller into view and try this touch again.";
+            return m_Estimator.Calibrate(m_Arm, head, wrist, m_CalibrationForward, m_CalibrationShoulder, touch);
         }
 
         void StartAttempt()
@@ -414,13 +469,18 @@ namespace T1DCGM
             ghost.gameObject.SetActive(true);
             ghost.Build(m_Arm, m_OldSites);
             if (mirror != null && tier == GuidanceTier.Guided) mirror.BuildArm(m_Arm, m_OldSites);
-            if (wipe != null) { wipe.gameObject.SetActive(true); wipe.Release(); }
-            if (applicator != null) { applicator.gameObject.SetActive(true); applicator.Release(); }
-            if (applicatorSensor != null) applicatorSensor.SetActive(true);
+            ResetTools();
             if (tierButtons != null) tierButtons.SetActive(false);
             m_CleanTime = 0f;
             m_AttemptStart = Time.time;
             Enter(CgmStep.Clean);
+        }
+
+        void ResetTools()
+        {
+            if (wipe != null) { wipe.gameObject.SetActive(true); wipe.Release(); }
+            if (applicator != null) { applicator.gameObject.SetActive(true); applicator.Release(); }
+            if (applicatorSensor != null) applicatorSensor.SetActive(true);
         }
 
         void Retry(GuidanceTier newTier)
@@ -432,22 +492,29 @@ namespace T1DCGM
             StartAttempt();
         }
 
-        static bool IsCalibrating(CgmStep current) => current >= CgmStep.CalibShoulder && current <= CgmStep.CalibElbow;
+        static bool IsCalibrating(CgmStep current) => current >= CgmStep.CalibShoulder && current <= CgmStep.CalibMiddleArm;
 
         static bool IsApplicationStep(CgmStep current) => current >= CgmStep.Clean && current <= CgmStep.Result;
 
         void Enter(CgmStep next)
         {
+            StopPlacementHaptic();
             step = next;
             m_RecordCalibrationTouch = false;
-            m_PressRequested = false;
-            if (next == CgmStep.CalibShoulder)
+            m_PressController = null;
+            if (next == CgmStep.Intro)
+            {
+                CgmSession.applied = false;
+                CgmSession.attempts = 0;
+            }
+            if (next == CgmStep.Intro || next == CgmStep.CalibShoulder)
             {
                 m_Arm.valid = false;
                 m_ArmTracked = false;
                 if (m_AppliedSensor != null) m_AppliedSensor.SetActive(false);
                 if (tierButtons != null) tierButtons.SetActive(false);
             }
+            UpdateNavigationButtons();
             if (room != null) room.Request(IsCalibrating(next) || (IsApplicationStep(next) && next != CgmStep.Result));
             bool calibrated = m_ArmTracked && m_Arm.valid && IsApplicationStep(next);
             bool guided = tier == GuidanceTier.Guided;
@@ -458,10 +525,8 @@ namespace T1DCGM
                 ghost.ShowOutline(default, false, false);
                 if (mirror != null) mirror.ShowOutline(default, false, false);
             }
-            if (next != CgmStep.Place && applicator != null && applicator.twisting) applicator.EndTwist();
             if (calibrationGuide != null)
                 calibrationGuide.Show(IsCalibrating(next) ? (int)next - (int)CgmStep.CalibShoulder : -1);
-            m_WasGood = false;
             ShowStep();
         }
 
@@ -470,7 +535,7 @@ namespace T1DCGM
             string counter = step switch
             {
                 CgmStep.Intro => "INTRO",
-                CgmStep.CalibShoulder or CgmStep.CalibElbow => $"CALIBRATE  {(int)step} OF 2",
+                CgmStep.CalibShoulder or CgmStep.CalibElbow or CgmStep.CalibMiddleArm => $"CALIBRATE  {(int)step} OF 3",
                 CgmStep.Result => "RESULT",
                 _ => $"APPLY  {(step == CgmStep.Remove ? 4 : (int)step - 3)} OF 4   ({TierName(tier).ToUpperInvariant()})",
             };
@@ -486,35 +551,45 @@ namespace T1DCGM
                         "A CGM reads your glucose <b>every 5 minutes</b>, day and night.\n\n" +
                         "Put one on <b>your own arm</b>, then see how lunch changes your glucose.\n\n" +
                         "<size=85%>The room switches to your real room so you can see your arm.</size>",
-                        "A: start two-touch calibration" + (station != null ? "      X: move board" : ""), progress);
+                        "A: start three-touch calibration" + (station != null ? "      X: move board" : ""), progress);
                     break;
                 case CgmStep.CalibShoulder:
                     board.Show(counter, "Top of your left shoulder", Color.white,
-                        "Rest your left upper arm at your side. Touch the <b>cyan dot</b> to the <b>top of your left shoulder</b>." + figureHint,
+                        "Bend your left elbow slightly and rest your upper arm at your side. Keep this pose for all three touches.\n\n" +
+                        "Touch the <b>top of your left shoulder</b> with the cyan dot." + figureHint,
                         "A: record    B: restart", progress);
                     break;
                 case CgmStep.CalibElbow:
                     board.Show(counter, "Crease inside your left elbow", Color.white,
-                        "Bend your left elbow slightly. Touch the <b>crease on the inside of the bend</b> with the cyan dot." + figureHint,
+                        "Keep your left elbow slightly bent. Touch the <b>crease inside the bend</b> with the cyan dot." + figureHint,
+                        "A: record    B: restart", progress);
+                    break;
+                case CgmStep.CalibMiddleArm:
+                    board.Show(counter, "The middle point of the upper arm", Color.white,
+                        "Keep your left elbow slightly bent. Touch the <b>front of your upper arm</b> with the cyan dot, halfway " +
+                        "between your shoulder and elbow." + figureHint,
                         "A: record    B: restart", progress);
                     break;
                 case CgmStep.Clean:
                     board.Show(counter, "Clean the site", Color.white,
-                        "GRIP the <b>alcohol wipe</b> and rub the back-outside of your upper arm" + (guided ? " (green area)" : "") + ".",
+                        "Use either <b>GRIP</b> to pick up the alcohol wipe. Rub the outer side of your upper arm, toward the back" +
+                        (guided ? " (green area)" : "") + "." +
+                        "\n\n<size=85%>Grip with your other hand too to turn the wipe or switch hands.</size>",
                         "GRIP: pick up      B: recalibrate", progress);
                     break;
                 case CgmStep.PickUp:
                     board.Show(counter, "Pick up the applicator", Color.white,
-                        "Let the skin dry.\n\nGRIP the <b>applicator</b> at any angle and keep holding.",
+                        "Let the skin dry.\n\nUse either <b>GRIP</b> to pick up the applicator.",
                         "GRIP: pick up      B: recalibrate", progress);
                     break;
                 case CgmStep.Place:
                     board.Show(counter, "Place and click", Color.white,
-                        "Hold it <b>flat on the back of your arm</b>" + (guided ? ", in the green area" : "") + ", then pull the <b>TRIGGER</b>." +
-                        "\n\n<size=85%>To turn it: hold <b>left GRIP</b> near it and twist your left hand.</size>" +
-                        (tier == GuidanceTier.HapticsOnly ? "\n<size=85%>A buzz means wrong spot.</size>" : "") +
+                        "Hold it <b>flat on the outer side of your upper arm, toward the back</b>" + (guided ? ", in the green area." : ".") +
+                        (tier == GuidanceTier.NoHelp ? " Pull the <b>TRIGGER</b> on the hand carrying it." :
+                            " When you feel a steady vibration, pull the <b>TRIGGER</b> on the hand carrying it.") +
+                        "\n\n<size=85%>Grip with your other hand too to turn it or switch hands.</size>" +
                         (tier == GuidanceTier.NoHelp ? "\n<size=85%>No help this time.</size>" : ""),
-                        "GRIP: hold      TRIGGER: click in      Left GRIP: turn", progress);
+                        "GRIP: hold      TRIGGER: click in", progress);
                     break;
                 case CgmStep.Remove:
                     board.Show(counter, "Pull away", Color.white,
@@ -565,7 +640,8 @@ namespace T1DCGM
             }
             if (!tracked)
             {
-                m_PressRequested = false;
+                StopPlacementHaptic();
+                m_PressController = null;
                 return;
             }
 
@@ -582,10 +658,11 @@ namespace T1DCGM
             if (mirror != null && tier == GuidanceTier.Guided && step != CgmStep.Result)
                 mirror.Follow(m_Arm, m_UsesBodyTracking, body, m_Estimator.TorsoForward, wrist, wristTracked, leftController, rightController, m_Held);
 
-            if (m_PressRequested)
+            if (m_PressController != null)
             {
-                m_PressRequested = false;
-                if (step == CgmStep.Place && m_Held == applicator) PressApplicator();
+                var controller = m_PressController;
+                m_PressController = null;
+                if (CanPress(controller)) PressApplicator();
             }
 
             switch (step)
@@ -612,7 +689,7 @@ namespace T1DCGM
             {
                 Buzz(0.35f);
                 if (tier == GuidanceTier.Guided)
-                    board.ShowFeedback("Clean the back of the upper arm.", FeedbackKind.Info);
+                    board.ShowFeedback(WhereText(p), FeedbackKind.Info);
                 return;
             }
 
@@ -621,7 +698,7 @@ namespace T1DCGM
                 m_CleanTime += Time.deltaTime;
                 if (Time.time >= m_NextBuzz)
                 {
-                    XRInput.Haptic(XRNode.RightHand, 0.12f, 0.03f);
+                    ToolHaptic(0.12f, 0.03f);
                     m_NextBuzz = Time.time + 0.1f;
                 }
             }
@@ -642,8 +719,11 @@ namespace T1DCGM
 
         void UpdatePlace()
         {
-            if (m_Held != applicator)
+            if (m_Held == null || m_Held != applicator || !m_Held.held)
+            {
+                StopPlacementHaptic();
                 return;
+            }
             var p = m_Arm.Locate(applicator.FacePosition);
             float tilt = Vector3.Angle(applicator.FaceDirection, -p.normal);
             bool flat = tilt <= maxTiltDegrees;
@@ -656,13 +736,7 @@ namespace T1DCGM
                 if (mirror != null) mirror.ShowOutline(p, good, nearSkin);
             }
 
-            if (tier != GuidanceTier.NoHelp && p.touching)
-            {
-                if (!p.inZone) Buzz(0.5f);
-                else if (!flat) Buzz(0.15f);
-                else if (!m_WasGood) XRInput.Haptic(XRNode.RightHand, 0.25f, 0.04f);
-            }
-            m_WasGood = good;
+            UpdatePlacementHaptic(good && tier != GuidanceTier.NoHelp);
 
             if (tier == GuidanceTier.Guided && nearSkin)
             {
@@ -707,7 +781,7 @@ namespace T1DCGM
 
             int passed = (inZone ? 1 : 0) + (flat ? 1 : 0) + (newSite ? 1 : 0);
             var sb = new StringBuilder();
-            sb.AppendLine(Check(inZone, "Back-outside of the upper arm", inZone ? "" : WhereText(m_PressPlacement)));
+            sb.AppendLine(Check(inZone, "Outer side of the upper arm, toward the back", inZone ? "" : WhereText(m_PressPlacement)));
             sb.AppendLine(Check(flat, $"Flat ({m_PressTilt:0}° tilt)", flat ? "" : "Tilting can bend the filament."));
             sb.AppendLine(Check(newSite, "New spot",
                 newSite ? "" : $"{nearest * 100f:0.0} cm from an old site. Keep 2.5 cm apart."));
@@ -718,6 +792,7 @@ namespace T1DCGM
                 Time.time - m_AttemptStart);
 
             step = CgmStep.Result;
+            UpdateNavigationButtons();
             if (room != null) room.Request(false); // back to the cafeteria
             ghost.SetVisible(tier == GuidanceTier.Guided || !m_Passthrough, tier == GuidanceTier.Guided);
             ghost.ShowOutline(default, false, false);
@@ -735,11 +810,12 @@ namespace T1DCGM
         /// <summary>CGM on: the station steps aside and lunch begins, with readings from this sensor.</summary>
         void StartLunch()
         {
-            if (m_LunchStarted)
+            if (!isActiveAndEnabled || step != CgmStep.Result || m_LunchStarted)
                 return;
             m_LunchStarted = true;
             ReleaseHeld();
             if (tierButtons != null) tierButtons.SetActive(false);
+            UpdateNavigationButtons();
             // The lunch activity uses the wrist display.
             ghost.SetVisible(false, false);
             if (m_AppliedSensor != null) m_AppliedSensor.SetActive(false);
@@ -752,6 +828,12 @@ namespace T1DCGM
             if (lunch != null) lunch.BeginLunch();
         }
 
+        void UpdateNavigationButtons()
+        {
+            if (lobbyButton != null) lobbyButton.gameObject.SetActive(step != CgmStep.Intro && !m_LunchStarted);
+            if (lunchButton != null) lunchButton.gameObject.SetActive(step == CgmStep.Result && !m_LunchStarted);
+        }
+
         void SetTeleportLocked(bool locked)
         {
             if (lockedUntilLunch == null) return;
@@ -762,11 +844,11 @@ namespace T1DCGM
         static string Check(bool ok, string label, string why) =>
             (ok ? "<color=#7f7>PASS</color>  " : "<color=#f77>MISS</color>  ") + label + (string.IsNullOrEmpty(why) ? "" : $"\n        <size=80%>{why}</size>");
 
-        static string WhereText(Placement p)
+        string WhereText(Placement p)
         {
-            if (p.t < ArmModel.ZoneTMin) return "Too close to the shoulder.";
-            if (p.t > ArmModel.ZoneTMax) return "Too close to the elbow.";
-            return "Move toward the back-outside of the upper arm.";
+            if (p.t < m_Arm.ZoneTMin) return "Too close to the shoulder.";
+            if (p.t > m_Arm.ZoneTMax) return "Too close to the elbow.";
+            return "Move toward the outer side of your upper arm, toward the back.";
         }
 
         static string TierName(GuidanceTier t) => t switch
@@ -778,11 +860,48 @@ namespace T1DCGM
 
         // ------------------------------------------------------------------ helpers
 
+        void ToolHaptic(float amplitude, float duration)
+        {
+            var hand = m_Held.CarryingHand == leftController ? XRNode.LeftHand : XRNode.RightHand;
+            XRInput.Haptic(hand, amplitude, duration);
+        }
+
         void Buzz(float amplitude)
         {
             if (Time.time < m_NextBuzz) return;
-            XRInput.Haptic(XRNode.RightHand, amplitude, 0.06f);
+            ToolHaptic(amplitude, 0.06f);
             m_NextBuzz = Time.time + 0.15f;
+        }
+
+        void UpdatePlacementHaptic(bool ready)
+        {
+            bool leftHand = applicator.CarryingHand == leftController;
+            if (!ready || !XRInput.IsPoseTracked(leftHand ? XRController.leftHand : XRController.rightHand))
+            {
+                StopPlacementHaptic();
+                return;
+            }
+
+            var hand = leftHand ? XRNode.LeftHand : XRNode.RightHand;
+            float now = Time.unscaledTime;
+            if (m_PlacementHapticHand != hand)
+            {
+                StopPlacementHaptic();
+                m_PlacementHapticHand = hand;
+                m_NextPlacementHaptic = now;
+            }
+
+            if (now < m_NextPlacementHaptic) return;
+            // Renew the impulse before it ends so the vibration feels steady while placement is valid.
+            XRInput.Haptic(hand, k_PlacementHapticAmplitude, k_PlacementHapticDuration);
+            m_NextPlacementHaptic = now + k_PlacementHapticRefresh;
+        }
+
+        void StopPlacementHaptic()
+        {
+            if (!m_PlacementHapticHand.HasValue) return;
+            XRInput.StopHaptics(m_PlacementHapticHand.Value);
+            m_PlacementHapticHand = null;
         }
 
         void Play(AudioClip clip)

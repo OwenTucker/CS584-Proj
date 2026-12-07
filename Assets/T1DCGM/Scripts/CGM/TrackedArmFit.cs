@@ -2,11 +2,11 @@ using UnityEngine;
 
 namespace T1DCGM
 {
-    /// <summary>Moves the two-touch fit with the tracked upper-arm joint.</summary>
+    /// <summary>Moves the fitted centre line and reference directions with the tracked upper-arm joint.</summary>
     internal sealed class TrackedArmFit
     {
         const float k_ResponseSeconds = 0.035f;
-        Vector3 m_TrackedAxisInJoint, m_ShoulderInJoint, m_ElbowInJoint, m_SkinInJoint, m_OutwardInJoint;
+        Vector3 m_TrackedAxisInJoint, m_ShoulderInJoint, m_ElbowInJoint, m_BackInJoint, m_OutwardInJoint;
         Vector3 m_Position;
         Quaternion m_Rotation;
 
@@ -19,18 +19,23 @@ namespace T1DCGM
 
             var local = Quaternion.Inverse(joint.rotation);
             var right = Vector3.ProjectOnPlane(body.RightShoulder - joint.position, Vector3.up).normalized;
-            var error = arm.Calibrate(joint.position + joint.rotation * shoulder,
-                joint.position + joint.rotation * elbowCrease, Vector3.Cross(right, Vector3.up),
-                body.LeftWristValid ? body.LeftWrist : (Vector3?)null);
+            var axis = trackedAxis.normalized;
+            // The touches locate the ends along the tracked centre line. They lie on the skin.
+            float shoulderAlong = Vector3.Dot(joint.rotation * shoulder, axis);
+            float elbowAlong = Vector3.Dot(joint.rotation * elbowCrease, axis);
+            if (elbowAlong <= shoulderAlong)
+                return "Touch the crease inside your left elbow. Press B to restart if needed.";
+            var error = arm.CalibrateAxis(joint.position + axis * shoulderAlong, joint.position + axis * elbowAlong,
+                Vector3.Cross(right, Vector3.up));
             if (error != null)
                 return error;
 
             m_Position = joint.position;
             m_Rotation = joint.rotation;
-            m_TrackedAxisInJoint = local * trackedAxis.normalized;
+            m_TrackedAxisInJoint = local * axis;
             m_ShoulderInJoint = local * (arm.shoulder - joint.position);
             m_ElbowInJoint = local * (arm.elbow - joint.position);
-            m_SkinInJoint = local * (arm.back - joint.position);
+            m_BackInJoint = local * arm.backDir;
             m_OutwardInJoint = local * arm.outDir;
             return null;
         }
@@ -48,10 +53,9 @@ namespace T1DCGM
             m_Position = Vector3.Lerp(m_Position, body.LeftUpperArm.position, blend);
             m_Rotation = Quaternion.Slerp(m_Rotation, rotation, blend);
 
-            arm.shoulder = m_Position + m_Rotation * m_ShoulderInJoint;
-            arm.elbow = m_Position + m_Rotation * m_ElbowInJoint;
-            arm.back = m_Position + m_Rotation * m_SkinInJoint;
-            return arm.Build(m_Rotation * m_OutwardInJoint) == null;
+            arm.UpdateFrame(m_Position + m_Rotation * m_ShoulderInJoint, m_Position + m_Rotation * m_ElbowInJoint,
+                m_Rotation * m_BackInJoint, m_Rotation * m_OutwardInJoint);
+            return true;
         }
     }
 }

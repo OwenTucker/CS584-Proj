@@ -59,7 +59,8 @@ namespace T1DCGM
                 return;
             m_Wanted = passthrough;
             bool target = passthrough && !m_Unavailable;
-            if (target != m_On)
+            // A request can reverse an in-progress fade before it has switched the camera.
+            if (target != m_On || m_Fade != null)
                 FadeTo(target);
         }
 

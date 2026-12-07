@@ -29,6 +29,7 @@ namespace T1DCGM
         public TMP_Text nextLabel;
         public PressButton3D backButton;
         public TMP_Text backLabel;
+        public PressButton3D restartDemoButton;
         public GameObject graphRoot;
         public CgmGraph graph;
         public FollowHead mover;
@@ -72,7 +73,8 @@ namespace T1DCGM
         /// Shows a page. <paramref name="next"/> / <paramref name="back"/> label the two buttons (null or empty hides one).
         /// <paramref name="visual"/> picks a picture by key; pass readings to play a CGM graph along the bottom.
         /// </summary>
-        public void Show(string title, string body, string footer, string next, string back, string visual = null, float[] readings = null)
+        public void Show(string title, string body, string footer, string next, string back, string visual = null,
+            float[] readings = null, bool showRestartDemo = false)
         {
             if (titleText != null) titleText.text = title;
             if (footerText != null) footerText.text = footer;
@@ -80,6 +82,7 @@ namespace T1DCGM
             if (nextButton != null) nextButton.gameObject.SetActive(!string.IsNullOrEmpty(next));
             if (backLabel != null) backLabel.text = $"<b>{back}</b>";
             if (backButton != null) backButton.gameObject.SetActive(!string.IsNullOrEmpty(back));
+            if (restartDemoButton != null) restartDemoButton.gameObject.SetActive(showRestartDemo);
 
             m_Visual = null;
             foreach (var v in visuals)

@@ -31,8 +31,7 @@ namespace T1DCGM
             {
                 string dir = Path.Combine(Application.persistentDataPath, "StudyLogs");
                 Directory.CreateDirectory(dir);
-                s_Path = Path.Combine(dir, $"{Safe(s_Participant)}_{Safe(s_Condition)}_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
-                File.WriteAllText(s_Path, Header + "\n", Encoding.UTF8);
+                s_Path = CreateSessionLog(dir, $"{Safe(s_Participant)}_{Safe(s_Condition)}_{DateTime.Now:yyyyMMdd_HHmmss}");
                 Debug.Log("[T1D] Study log: " + s_Path);
             }
             catch (Exception e)
@@ -41,6 +40,27 @@ namespace T1DCGM
                 s_Path = null;
             }
             Row("session_start");
+        }
+
+        static string CreateSessionLog(string directory, string basename)
+        {
+            for (int index = 1; ; index++)
+            {
+                string suffix = index == 1 ? "" : $"_{index}";
+                string path = Path.Combine(directory, basename + suffix + ".csv");
+                FileStream stream;
+                try
+                {
+                    stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+                }
+                catch (IOException) when (File.Exists(path))
+                {
+                    continue; // Two starts can share the same timestamp.
+                }
+                using (var writer = new StreamWriter(stream, Encoding.UTF8))
+                    writer.Write(Header + "\n");
+                return path;
+            }
         }
 
         public static void Cgm(int attempt, string tier, float t, float angle, bool inZone, bool flat, float tilt, bool newSpot, float duration) =>

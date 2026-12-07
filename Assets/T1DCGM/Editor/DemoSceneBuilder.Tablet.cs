@@ -102,6 +102,9 @@ namespace T1DCGM.EditorTools
             tablet.backButton = TabletButton(t, "Back Button", new Vector3(-W / 2f + 0.05f, -H / 2f - 0.045f, 0f), "BACK", s_Mats["Grey"], out var backLabel);
             tablet.backLabel = backLabel;
             KeyHint(tablet.backButton.transform, "B", -0.064f);
+            tablet.restartDemoButton = TabletButton(t, "Restart Demo Button", tablet.backButton.transform.localPosition,
+                "RESTART DEMO", s_Mats["Blue"], out _);
+            tablet.restartDemoButton.gameObject.SetActive(false);
             return tablet;
         }
 

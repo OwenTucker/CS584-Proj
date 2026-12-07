@@ -3,6 +3,7 @@ using System.Text;
 using TMPro;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.SceneManagement;
 
 namespace T1DCGM
 {
@@ -152,6 +153,7 @@ namespace T1DCGM
                 tablet.onNext = Next;
                 tablet.onBack = Back;
                 tablet.onAdjust = Adjust;
+                if (tablet.restartDemoButton != null) tablet.restartDemoButton.onPressed.AddListener(RestartDemo);
             }
         }
 
@@ -264,6 +266,24 @@ namespace T1DCGM
             NewPlan();
             StudyLog.Event("play_again");
             ShowPage(0);
+        }
+
+        void RestartDemo()
+        {
+            if (!Ready || m_Phase != Phase.Summary)
+                return;
+
+            int sceneIndex = gameObject.scene.buildIndex;
+            if (sceneIndex < 0)
+            {
+                Debug.LogWarning("[T1D] The buffet scene must be included in the build to restart the demo.", this);
+                return;
+            }
+
+            m_Begun = false;
+            tablet.gameObject.SetActive(false);
+            StudyLog.Event("restart_demo");
+            SceneManager.LoadSceneAsync(sceneIndex);
         }
 
         /// <summary>Random serving sizes for the served dishes and random plate targets, logged for the study.</summary>
@@ -444,7 +464,7 @@ namespace T1DCGM
             var sb = new StringBuilder($"Average miss: <b>{avg:0} g</b>");
             if (low > 0) sb.Append($"   Low {low}x (↑)");
             if (high > 0) sb.Append($"   High {high}x (↓)");
-            tablet.Show("Lunch results", sb.ToString(), "", "PLAY AGAIN", null, "summary");
+            tablet.Show("Lunch results", sb.ToString(), "", "PLAY AGAIN", null, "summary", showRestartDemo: true);
 
             var chart = tablet.summaryChart;
             if (chart != null)
